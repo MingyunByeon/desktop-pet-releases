@@ -19,8 +19,12 @@ const api = {
   fanClose: () => ipcRenderer.send('fan:close'),
   onFan: (callback) => ipcRenderer.on('fan:event', (_event, message) => callback(message)),
 
+  // ---- 일정 · 시트 (''이면 대화 화면으로) ----
+  showPanel: (name) => ipcRenderer.invoke('panel:show', name),
+  connectSocrates: (home) => ipcRenderer.invoke('socrates:connect', home),
+  openSheet: (id) => ipcRenderer.send('sheet:open', id),
+
   // ---- 글꼴 ----
-  closeFonts: () => ipcRenderer.invoke('fonts:close'),
   listFonts: () => ipcRenderer.invoke('fonts:list'),
   setFont: (payload) => ipcRenderer.invoke('fonts:set', payload),
 

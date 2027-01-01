@@ -3,7 +3,7 @@
  * 진짜 Electron 으로 앱을 띄워 확인한다. claude.ai 는 fake-claude.html 로 바꿔치기한다.
  * 실행: npm test        그림만: SHOTS=폴더 npm test
  */
-const { app, session, BrowserWindow, Menu, shell, dialog } = require('electron');
+const { app, session, safeStorage, BrowserWindow, Menu, shell, dialog } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -44,6 +44,51 @@ app.whenReady().then(() => {
     loads.push(req.url);
     if (!online) return Response.error();
     return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  });
+});
+
+// 가짜 소크와 구글. 이름은 모두 지어낸 것이다.
+const crypto = require('crypto');
+const { toDate, addDays } = require('../src/lib/agenda');
+const today = toDate(new Date());
+const at = (n, time) => new Date(`${addDays(today, n)}T${time}:00`).toISOString();
+const SHEET = 'https://docs.google.com/spreadsheets/d/aaaaaaaaaaaaaaaaaaaaaaaa/edit';
+const soc = { on: true, net: true, challenge: '', calls: [], modified: '1', access: 'at1' };
+const DATA = {
+  settings: { calendarIds: ['work'] },
+  students: [{ id: 's1', name: '가상하나' }],
+  sheetFolders: [{ id: 'y26', name: '2026', order: 2 }, { id: 'y27', name: '2027', order: 1 }, { id: 'f2', name: '학교 업무', parentId: 'y27', order: 5 }, { id: 'f1', name: '개인', parentId: 'y27', order: 1 }, { id: 'f3', name: '지난 것', parentId: 'y26', order: 1 }, { id: 'fx', name: '지운 폴더', parentId: 'y27', order: 0, deleted: true }],
+  sheetLinks: [{ id: 'l2', folderId: 'f2', title: '수행평가 <b>일정</b>', url: SHEET, order: 2 }, { id: 'l1', folderId: 'f2', title: '자리 배치표', url: SHEET, order: 1 }, { id: 'l3', folderId: 'f1', title: '독서 기록', url: SHEET, order: 1 }, { id: 'l4', folderId: 'f3', title: '이상한 주소', url: 'https://evil.example/spreadsheets/', order: 1 }],
+  todos: [{ id: 't1', title: '활동지 인쇄', dueDate: today, done: false }, { id: 't2', title: '끝낸 일', dueDate: today, done: true }, { id: 't3', title: '안내문 회수', dueDate: addDays(today, -2), done: false }, { id: 't4', title: '책 반납', done: false }, { id: 't5', title: '평가 계획', dueDate: addDays(today, 40), done: false }],
+  eventMarks: [{ id: 'work/e3', order: { [today]: 0 } }, { id: 'work/e2', order: { [today]: 1 } }],
+};
+const EVENTS = [
+  { id: 'e1', summary: '교과 협의회', start: { dateTime: at(0, '15:30') }, end: { dateTime: at(0, '16:20') } },
+  { id: 'e2', summary: '방학', start: { date: addDays(today, -3) }, end: { date: addDays(today, 2) } },
+  { id: 'e3', summary: '신정', start: { date: today }, end: { date: addDays(today, 1) } },
+  { id: 'e4', summary: '취소된 것', status: 'cancelled', start: { date: today }, end: { date: addDays(today, 1) } },
+  { id: 'e5', summary: '연수', start: { dateTime: at(5, '09:00') }, end: { dateTime: at(5, '12:00') } },
+];
+app.whenReady().then(() => {
+  if (process.platform === 'linux') safeStorage.setUsePlainTextEncryption(true);
+  session.defaultSession.protocol.handle('https', async (req) => {
+    const url = new URL(req.url);
+    soc.calls.push(`${req.method} ${url.hostname}${url.pathname}`);
+    if (!soc.net) return Response.error();
+    if (url.hostname === 'soc.example') {
+      const body = await req.json();
+      if (body.code) return body.code === 'good+code/1' && crypto.createHash('sha256').update(body.verifier).digest('base64url') === soc.challenge ? Response.json({ token: 'sealed-token' }) : Response.json({ error: 'bad_code' }, { status: 400 });
+      return body.token === 'sealed-token' && soc.on ? Response.json({ access_token: soc.access }) : Response.json({ error: 'not_connected' }, { status: 401 });
+    }
+    if (url.hostname !== 'www.googleapis.com') return new Response('<html>', { status: 200 });
+    if (req.headers.get('authorization') !== `Bearer ${soc.access}`) return Response.json({}, { status: 401 });
+    const path = url.pathname;
+    if (path.endsWith('/about')) return Response.json({ user: { emailAddress: 'teacher@example.com' } });
+    if (path.endsWith('/calendarList')) return Response.json({ items: [{ id: 'main', primary: true }, { id: 'work', backgroundColor: '#7fb2e5' }] });
+    if (path.includes('/calendars/work/events')) return Response.json({ items: EVENTS });
+    if (path.endsWith('/files/data1')) return Response.json(url.searchParams.get('alt') ? DATA : { id: 'data1', modifiedTime: soc.modified });
+    if (path.endsWith('/files')) return Response.json({ files: [url.searchParams.get('q').includes('data.json') ? { id: 'data1', modifiedTime: soc.modified } : { id: 'folder1' }] });
+    return Response.json({}, { status: 404 });
   });
 });
 require('../src/main.js');
@@ -112,7 +157,7 @@ app.whenReady().then(async () => {
   const full = () => { const b = view().getBounds(); return b.y === 36 && Math.abs(b.y + b.height - pop.getContentSize()[1]) <= 1; };
   check('대화가 아래 끝까지 참', full(), view().getBounds());
   check('프로젝트를 등록해 두었던 사람도 새 대화로 열림', view().webContents.getURL() === 'https://claude.ai/new', view().webContents.getURL());
-  const gone = await run(pop, `document.querySelectorAll('select, form, footer, #btnSave').length`);
+  const gone = await run(pop, `document.querySelectorAll('select, footer, #btnSave, #projectForm').length`);
   await click('btnMore'); await wait(100);
   check('프로젝트 선택 칸과 관리 화면이 없음', gone === 0 && !item(lastMenu, '프로젝트 관리'), gone);
   check('프로젝트 화면이 아니면 앱에서 열기를 감춤', !item(lastMenu, '클로드 앱에서 열기').visible);
@@ -226,10 +271,56 @@ app.whenReady().then(async () => {
   check('끌면 바로 접힘', !fan.isVisible()); await run(pet, 'claudePet.petDragStep(-9,0);claudePet.petDrop()');
   for (let i = 0; i < 9; i++) await press();
   await wait(400); check('마구 눌러도 마지막 상태가 맞음', fan.isVisible() && (await fanState()).open.includes('open'));
-  await choose('sheets'); await wait(300);
-  check('시트는 브라우저로 열고 접힘', external.at(-1) === 'https://docs.google.com/spreadsheets/' && !fan.isVisible() && !pop.isVisible());
-  await press(); await wait(100); await choose('schedule'); await wait(300);
-  check('일정도 브라우저로', external.at(-1) === 'https://calendar.google.com/' && !fan.isVisible());
+  await press(); await wait(300);
+
+  // 소크 연결
+  const text = () => run(pop, `document.getElementById('listPanel').innerText`);
+  const submit = async (home) => { await run(pop, `document.getElementById('home').value=${JSON.stringify(home)};document.getElementById('connect').requestSubmit()`); await wait(300); };
+  await press(); await wait(100); const before = external.length; await choose('sheets'); await wait(300);
+  check('시트를 누르면 펫 안에서 연결하는 길이 보임', pop.isVisible() && !view() && external.length === before && !(await hidden('connect')) && (await text()).includes('소크 연결'), await text());
+  await submit('http://soc.example'); check('https 가 아니면 거절', (await toast()).includes('주소를 확인') && external.length === before, await toast());
+  await submit('https://other.example'); check('소크가 아니면 거절', (await toast()).includes('소크 주소가 아닙니다') && external.length === before, await toast());
+  soc.net = false; await submit('soc.example'); check('인터넷이 안 되면 알림', (await toast()).includes('인터넷'), await toast()); soc.net = true;
+  await submit('soc.example/#sheets');
+  const opened = new URL(external.at(-1)); soc.challenge = opened.searchParams.get('challenge');
+  const back = `http://127.0.0.1:${opened.searchParams.get('pet')}/`;
+  check('브라우저로 소크의 연결 화면을 엶', opened.origin === 'https://soc.example' && opened.pathname === '/api/auth/widget' && /^[\w-]{43}$/.test(soc.challenge) && !(await hidden('connectNote')), external.at(-1));
+  check('엉뚱한 코드는 거절', (await fetch(back)).status === 404 && (await fetch(back + '?code=bad')).status === 400 && !(await hidden('connect')));
+  const done = await fetch(back + '?code=' + encodeURIComponent('good+code/1')); await wait(700);
+  check('연결하면 바로 시트 목록', done.status === 200 && (await done.text()).includes('연결했습니다') && (await hidden('connect')), await text());
+  check('코드를 받은 뒤에는 기다리지 않음', await fetch(back).then(() => false, () => true));
+  const lines = async () => (await text()).split('\n').map((l) => l.trim()).filter(Boolean);
+  check('소크의 폴더와 순서 그대로', (await lines()).join('|') === '2027|2026|개인|독서 기록|학교 업무|자리 배치표|수행평가 <b>일정</b>', await lines());
+  const shot = async (n) => { if (!process.env.SHOTS) return; fs.mkdirSync(process.env.SHOTS, { recursive: true }); await wait(200); fs.writeFileSync(path.join(process.env.SHOTS, n + '.png'), (await pop.webContents.capturePage()).toPNG()); };
+  await shot('sheets');
+  const opens = external.length;
+  await run(pop, `document.querySelectorAll('.chip')[1].click()`); await wait(50); check('맨 위 폴더를 바꿈', (await lines()).join('|') === '2027|2026|지난 것|이상한 주소', await lines());
+  await run(pop, `document.querySelector('.sheet').click()`); await wait(150); check('구글 시트가 아닌 주소는 열지 않음', external.length === opens && pop.isVisible());
+  await run(pop, `document.querySelectorAll('.chip')[0].click();document.querySelectorAll('.sheet')[1].click()`); await wait(250);
+  check('이름을 누르면 그 시트가 브라우저로', external.length === opens + 1 && external.at(-1) === SHEET && !pop.isVisible(), external.at(-1));
+  await press(); await wait(100); await choose('schedule'); await wait(500);
+  const plan = await lines();
+  check('일정과 할 일', plan.slice(0, 2).join('|') === '지난 할 일|안내문 회수' && plan[2] === '2일 지남' && plan[3].startsWith('오늘') && ['신정', '방학', '15:30', '교과 협의회', '활동지 인쇄'].every((t, k, a) => plan.indexOf(t) > 2 && (k === 0 || plan.indexOf(t) > plan.indexOf(a[k - 1]))) && plan.includes('09:00') && plan.includes('연수') && plan.slice(-4).filter((l) => ['평가 계획', '책 반납'].includes(l)).length === 2 && !plan.includes('끝낸 일') && !plan.includes('취소된 것'), plan);
+  await shot('schedule');
+  await run(pop, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await wait(300);
+  check('목록에서 Esc 로 대화 화면', !!view() && (await hidden('listPanel')) && view().webContents.isFocused());
+  await click('tabSheets'); await wait(200); check('위쪽 줄에서 시트로', !view() && (await lines())[0] === '2027' && pop.webContents.isFocused());
+  const raw = fs.readFileSync(path.join(dir, 'socrates.bin')); const plain = safeStorage.decryptString(raw);
+  check('연결 값은 잠가 두고 학생 자료는 남기지 않음', plain.includes('sealed-token') && !raw.toString('latin1').includes('sealed-token') && !plain.includes('가상하나') && !fs.readFileSync(path.join(dir, 'config.json'), 'utf8').includes('soc.example'));
+  check('읽기만 함', soc.calls.every((c) => c.startsWith('GET ') || c === 'POST soc.example/api/auth/widget' || c === 'POST other.example/api/auth/widget'), soc.calls.filter((c) => !c.startsWith('GET')));
+  const reload = async () => { await click('btnMore'); await wait(50); item(lastMenu, '새로 고침').click(); await wait(500); };
+  soc.access = 'at2'; DATA.sheetLinks[2].title = '새 이름'; soc.modified = '2'; await reload();
+  check('접근 값이 끝나도 새로 받고, 바뀐 이름이 보임', (await lines()).includes('새 이름') && (await hidden('stale')), await lines());
+  soc.net = false; await reload(); check('인터넷이 끊기면 받아 둔 목록과 받은 때', (await lines()).includes('새 이름') && !(await hidden('stale')), await lines()); soc.net = true;
+  soc.on = false; soc.access = 'at3'; await reload(); check('소크에서 끊으면 다시 연결', (await text()).includes('소크 다시 연결') && (await hidden('home')) && !(await lines()).includes('새 이름'), await text());
+  soc.on = true; await run(pop, `document.getElementById('connect').requestSubmit()`); await wait(300);
+  soc.challenge = new URL(external.at(-1)).searchParams.get('challenge');
+  await fetch(`http://127.0.0.1:${new URL(external.at(-1)).searchParams.get('pet')}/?code=${encodeURIComponent('good+code/1')}`); await wait(600);
+  check('주소를 다시 넣지 않고 이어짐', (await lines()).includes('새 이름'));
+  await click('btnMore'); await wait(50); item(lastMenu, '소크 연결 끊기').click(); await wait(200);
+  check('연결 끊기', !(await hidden('connect')) && !(await hidden('home')) && !fs.readFileSync(path.join(dir, 'socrates.bin')).toString('latin1').includes('soc.example')); await click('btnMore'); await wait(50);
+  check('끊은 뒤에는 메뉴에서 사라짐', !item(lastMenu, '소크 연결 끊기').visible);
+  await press(); await wait(200);
   await run(pet, 'claudePet.petContextMenu()'); item(lastMenu, '움직임', '낮잠 자기').click(); await wait(3200); await press(); await wait(400);
   check('자는 중에 눌러도 깨면서 펼쳐짐', fan.isVisible() && (await petState()).motion !== 'nap'); await press(); await wait(300);
 

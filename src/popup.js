@@ -1,6 +1,6 @@
 'use strict';
 
-/** 팝업 창(위쪽 줄 + 글꼴 화면). 클로드 화면은 본체가 그 아래에 덮어 그린다. */
+/** 팝업 창(위쪽 줄 + 시트 목록·일정·글꼴 화면). 클로드 화면은 본체가 그 아래에 덮어 그린다. */
 (() => {
   const api = window.claudePet;
   const $ = (id) => document.getElementById(id);
@@ -8,6 +8,9 @@
   const toast = $('toast');
 
   const tabs = { project: $('tabProject'), duet: $('tabDuet') };
+  const panels = { sheets: $('tabSheets'), schedule: $('tabSchedule') };
+  const listPanel = $('listPanel');
+  const list = $('list');
 
   let state = null;
   let fontsShown = false;
@@ -24,19 +27,99 @@
     if (!next) return;
     state = next;
     document.documentElement.dataset.theme = state.theme;
-    for (const [chat, tab] of Object.entries(tabs)) {
-      tab.classList.toggle('accent', state.chat === chat);
-      tab.setAttribute('aria-pressed', String(state.chat === chat));
+    const shown = state.panel in panels ? state.panel : state.chat;
+    for (const [name, tab] of Object.entries({ ...tabs, ...panels })) {
+      tab.classList.toggle('accent', shown === name);
+      tab.setAttribute('aria-pressed', String(shown === name));
     }
     if (state.loading) toast.classList.add('hidden'); // 다시 불러오면 앞선 오류 알림을 치운다
-    progress.classList.toggle('hidden', !state.loading || state.fontsOpen);
-    fontPanel.classList.toggle('hidden', !state.fontsOpen);
-    if (state.fontsOpen !== fontsShown) {
-      fontsShown = state.fontsOpen;
+    progress.classList.toggle('hidden', state.panel ? !(state.socrates && state.socrates.loading) : !state.loading);
+    fontPanel.classList.toggle('hidden', state.panel !== 'fonts');
+    if ((state.panel === 'fonts') !== fontsShown) {
+      fontsShown = !fontsShown;
       if (fontsShown) loadFonts();
     }
+    listPanel.classList.toggle('hidden', !state.socrates);
+    if (state.socrates) renderList();
     renderFont();
   }
+
+  // ---- 시트 목록 · 일정 ----
+  const el = (tag, cls, ...children) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.append(...children);
+    return node;
+  };
+  const SHEET_ICON = $('tabSheets').querySelector('svg');
+  let listKey = '';
+  let top = localStorage.getItem('sheets:top'); // 마지막에 본 맨 위 폴더
+
+  function renderList() {
+    const s = state.socrates;
+    const key = JSON.stringify([state.panel, s, top]);
+    if (key === listKey) return; // 그대로면 다시 그리지 않는다(보던 자리가 움직이지 않게)
+    const moved = !listKey.startsWith(`["${state.panel}"`);
+    listKey = key;
+    $('connect').classList.toggle('hidden', s.connected);
+    $('home').classList.toggle('hidden', !!s.home);
+    $('btnConnect').textContent = s.lost ? '소크 다시 연결' : '소크 연결';
+    $('connectNote').classList.toggle('hidden', !s.waiting);
+    $('stale').textContent = s.failed ? '받지 못했습니다. 인터넷 연결을 확인해 주세요.' : s.stale ? `${s.stale}에 받은 것입니다.` : '';
+    $('stale').classList.toggle('hidden', !$('stale').textContent);
+    list.replaceChildren(...(!s.connected ? [] : state.panel === 'sheets' ? sheetCards(s.shelf) : agendaDays(s.agenda)));
+    if (moved) listPanel.scrollTop = 0;
+  }
+
+  /** 소크의 구글 시트 탭: 맨 위 폴더를 고르면 그 안의 폴더가 카드로, 시트가 줄로 보인다 */
+  function sheetCards(shelf) {
+    const now = shelf.find((f) => f.id === top) || shelf[0];
+    if (!now) return state.socrates.loading || state.socrates.failed ? [] : [el('p', 'note', '시트가 없습니다.')];
+    const chips = shelf.map((f) => {
+      const chip = el('button', 'chip' + (f === now ? ' on' : ''), f.name);
+      chip.addEventListener('click', () => {
+        top = f.id;
+        localStorage.setItem('sheets:top', top);
+        renderList();
+      });
+      return chip;
+    });
+    const cards = now.folders.map((folder) => el('section', 'card', el('h2', '', folder.name), ...folder.sheets.map((sheet) => {
+      const row = el('button', 'sheet', SHEET_ICON.cloneNode(true), el('span', '', sheet.title));
+      row.addEventListener('click', () => api.openSheet(sheet.id));
+      return row;
+    })));
+    return [el('div', 'chips', ...chips), ...cards];
+  }
+
+  const todoRow = (title, note) => el('div', 'row', el('span', 'box'), el('span', 'text', title), ...(note ? [el('span', 'time', note)] : []));
+  const block = (name, sub, rows) => el('section', 'day', el('h2', '', name, ...(sub ? [el('span', '', sub)] : [])), ...rows);
+
+  function agendaDays({ days, late, rest }) {
+    if (state.socrates.loading || state.socrates.failed) return [];
+    const events = days.map((day) => {
+      const rows = day.events.map((e) => {
+        const bar = el('span', 'bar');
+        bar.style.background = e.color;
+        return el('div', 'row', bar, ...(e.time ? [el('span', 'time', e.time)] : []), el('span', 'text', e.title));
+      });
+      rows.push(...day.todos.map((t) => todoRow(t)));
+      return block(day.name, day.sub, rows.length ? rows : [el('div', 'row', el('span', 'time', '일정 없음'))]);
+    });
+    return [
+      ...(late.length ? [block('지난 할 일', '', late.map((t) => todoRow(t.title, t.note)))] : []),
+      ...events,
+      ...(rest.length ? [block('할 일', '', rest.map((t) => todoRow(t.title, t.note)))] : []),
+    ];
+  }
+
+  $('connect').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    toast.classList.add('hidden');
+    $('btnConnect').disabled = true;
+    const error = await api.connectSocrates($('home').value).finally(() => { $('btnConnect').disabled = false; });
+    if (error) showError(error);
+  });
 
   // ---- 글꼴 ----
   const fontPanel = $('fontPanel');
@@ -104,18 +187,19 @@
   };
   $('btnSmaller').addEventListener('click', () => step(-1));
   $('btnBigger').addEventListener('click', () => step(1));
-  $('btnFontClose').addEventListener('click', async () => apply(await api.closeFonts()));
+  $('btnFontClose').addEventListener('click', async () => apply(await api.showPanel('')));
   fontSearch.addEventListener('input', renderFont);
   window.addEventListener('focus', () => fontsShown && !fontSearch.value && loadFonts()); // 글꼴을 새로 설치하고 돌아온 경우
 
   for (const [chat, tab] of Object.entries(tabs)) tab.addEventListener('click', async () => apply(await api.showChat(chat)));
+  for (const [name, tab] of Object.entries(panels)) tab.addEventListener('click', async () => apply(await api.showPanel(name)));
   $('btnMore').addEventListener('click', () => api.openMenu());
   $('btnHide').addEventListener('click', () => api.hidePopup());
   // Esc 는 어디서든 대화 화면으로. 이미 대화 화면이면 글 쓰는 곳으로 초점만 돌아간다.
   window.addEventListener('keydown', async (event) => {
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
-    apply(await api.closeFonts());
+    apply(await api.showPanel(''));
   });
 
   api.onStateChanged(apply);

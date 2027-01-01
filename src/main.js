@@ -28,12 +28,15 @@ const {
   nativeImage,
   nativeTheme,
   clipboard,
+  net,
+  safeStorage,
   powerMonitor,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 const { projectIdFromUrl } = require('./lib/projects');
+const { createSocrates } = require('./lib/socrates');
 const { createUpdater } = require('./lib/updater');
 const { fanLayout, SIZE: FAN_SIZE } = require('./lib/fan');
 const { MOTIONS } = require('./lib/motions');
@@ -51,13 +54,9 @@ const DUET_URL = 'https://claude.ai/messages';
 // 프로젝트는 클로드의 새 대화 화면에서 연다. 어느 프로젝트에 넣을지는 클로드 화면에서 고른다.
 const HOME = { project: CLAUDE_NEW_URL, duet: DUET_URL };
 const CHATS = Object.keys(HOME);
-// 펫을 누르면 펼쳐지는 것. 왼쪽부터 놓인다. url 이 있으면 기본 브라우저로 연다.
-// 다음 단계: 시트 목록과 일정은 소크와 이어 붙이면 펫 안에서 보여 준다.
-const FAN_ITEMS = [
-  { id: 'schedule', url: 'https://calendar.google.com/' },
-  { id: 'sheets', url: 'https://docs.google.com/spreadsheets/' },
-  { id: 'claude', children: CHATS.map((id) => ({ id })) },
-];
+// 펫을 누르면 펼쳐지는 것. 왼쪽부터 놓인다. 일정과 시트는 대화창 자리에 목록으로 뜬다.
+const FAN_ITEMS = [{ id: 'schedule' }, { id: 'sheets' }, { id: 'claude', children: CHATS.map((id) => ({ id })) }];
+const PANELS = ['schedule', 'sheets'];
 const FAN_CLOSE_MS = 150; // fan.css 의 닫히는 시간보다 조금 길게
 const PRELOAD_MS = 1500; // 켠 뒤 이만큼 지나면 대화 화면을 미리 불러 둔다
 const DESKTOP_DEEPLINK_PREFIX = 'claude://claude.ai/project/';
@@ -124,7 +123,8 @@ let updater = null;
 const startedAt = Date.now();
 let popupUsedAt = 0; // 대화창을 마지막으로 열거나 닫은 때. 0 이면 켠 뒤로 연 적 없음
 let isQuitting = false;
-let fontsOpen = false; // 글꼴 화면이 열려 있는지
+let panel = ''; // 대화 대신 보이는 화면: '' | 'fonts' | 'schedule' | 'sheets'
+let socrates = null; // 소크와 잇기 (lib/socrates.js)
 
 let dragAt = null; // 끄는 동안의 펫 자리. 창에서 되읽지 않아야 배율 125%·150% 에서 어긋나지 않는다
 let popupSizeTimer = null;
@@ -524,9 +524,8 @@ function hideFan() {
 
 function pickFromFan(id) {
   closeFan();
-  if (CHATS.includes(id)) return showChat(id);
-  const item = FAN_ITEMS.find((i) => i.id === id);
-  if (item && item.url) openExternalSafe(item.url);
+  if (CHATS.includes(id)) showChat(id);
+  else if (PANELS.includes(id)) showPanel(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +574,7 @@ function createPopupWindow() {
     clearTimeout(popupSizeTimer);
     popupSizeTimer = setTimeout(savePopupSize, 400);
   });
-  popupWindow.on('focus', () => fontsOpen && focusFonts()); // 다른 프로그램에 다녀온 뒤
+  popupWindow.on('focus', () => panel && focusPanel()); // 다른 프로그램에 다녀온 뒤
   popupWindow.on('show', () => {
     updateViewBounds();
   });
@@ -915,11 +914,11 @@ function updateViewBounds() {
 
 /**
  * 뷰를 팝업 contentView 에 붙이거나 뗀다.
- * 글꼴 화면이 열려 있을 때는 뷰를 떼어내 팝업 HTML 이 그 영역에 보이게 한다.
+ * 글꼴·시트·일정 화면이 열려 있을 때는 뷰를 떼어내 팝업 HTML 이 그 영역에 보이게 한다.
  */
 function syncViewAttachment() {
   if (!popupWindow || popupWindow.isDestroyed()) return;
-  const visible = popupWindow.isVisible() && !fontsOpen && !popupWindow.isMinimized();
+  const visible = popupWindow.isVisible() && !panel && !popupWindow.isMinimized();
   const active = activePane();
 
   // 새 화면을 먼저 붙이고 앞의 것을 떼어야 바꿀 때 빈 바탕이 비치지 않는다
@@ -965,7 +964,7 @@ function setChat(chat) {
 /** 프로젝트나 듀엣을 골라서 연다 (펼친 단추, 대화창 위쪽 줄) */
 function showChat(chat) {
   setChat(chat);
-  fontsOpen = false;
+  panel = '';
   const pane = panes[chat];
   // 듀엣 화면에서 다른 곳으로 가 있었다면 듀엣으로 돌아온다 (로그인하는 중이면 그대로)
   if (chat === 'duet' && paneAlive(pane) && !pane.failed) {
@@ -1017,9 +1016,10 @@ function showPopup() {
   popupWindow.show();
   popupWindow.focus();
 
-  if (!fontsOpen) ensureViewLoaded();
+  if (!panel) ensureViewLoaded();
   syncViewAttachment();
-  focusView();
+  if (panel) focusPanel();
+  else focusView();
 
   sendPetSettings();
   broadcastState();
@@ -1034,7 +1034,7 @@ function hidePopup() {
     popupUsedAt = Date.now();
     popupWindow.hide();
   }
-  fontsOpen = false;
+  panel = '';
   // 숨긴 동안에는 뷰를 떼어 둔다. 다시 열 때 syncViewAttachment() 가 새로 붙여 그리기 문제를 막는다.
   syncViewAttachment();
   sendPetSettings();
@@ -1048,19 +1048,61 @@ function togglePopup() {
   else showPopup();
 }
 
-/** 클로드 화면을 떼면 초점이 사라져 Esc 가 아무 데도 가지 않으므로, 글꼴 화면에 초점을 준다 */
-function focusFonts() {
+/** 클로드 화면을 떼면 초점이 사라져 Esc 가 아무 데도 가지 않으므로, 목록·글꼴 화면에 초점을 준다 */
+function focusPanel() {
   if (popupWindow && !popupWindow.isDestroyed()) popupWindow.webContents.focus();
 }
 
-/** 글꼴 화면을 열거나, 대화 화면으로 돌아간다 */
-function setFonts(open) {
-  fontsOpen = !!open;
-  if (!fontsOpen) ensureViewLoaded();
+/** 글꼴·일정·시트 화면을 연다. ''이면 대화 화면으로 돌아간다 */
+function showPanel(name) {
+  panel = name;
+  if (PANELS.includes(name)) socrates.refresh();
+  if (!isPopupVisible()) return showPopup();
+  if (!panel) ensureViewLoaded();
   syncViewAttachment();
-  if (fontsOpen) focusFonts();
+  if (panel) focusPanel();
   else focusView();
   broadcastState();
+}
+
+// ---------------------------------------------------------------------------
+// 소크 (시트 목록 · 일정)
+// ---------------------------------------------------------------------------
+
+function startSocrates() {
+  const file = path.join(app.getPath('userData'), 'socrates.bin');
+  socrates = createSocrates({
+    fetch: (url, init) => net.fetch(url, init),
+    openExternal: (url) => openExternalSafe(url),
+    // 윈도우 계정으로 잠가 둔다. 잠글 수 없는 PC 라면 파일로 남기지 않는다.
+    load: () => {
+      try {
+        return JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
+      } catch (_) {
+        return null;
+      }
+    },
+    save: (data) => {
+      try {
+        if (!safeStorage.isEncryptionAvailable()) return;
+        fs.writeFileSync(file + '.tmp', safeStorage.encryptString(JSON.stringify(data)));
+        fs.renameSync(file + '.tmp', file);
+      } catch (err) {
+        console.warn('[socrates] 저장하지 못했습니다:', err.message);
+      }
+    },
+    onChange: () => {
+      if (isPopupVisible() && PANELS.includes(panel)) broadcastState();
+    },
+    onConnected: () => showPanel(PANELS.includes(panel) ? panel : 'sheets'),
+  });
+}
+
+function openSheet(id) {
+  const url = socrates.sheetUrl(String(id));
+  if (!url) return;
+  openExternalSafe(url);
+  hidePopup(); // 브라우저를 가리지 않게
 }
 
 // ---------------------------------------------------------------------------
@@ -1070,7 +1112,8 @@ function setFonts(open) {
 function buildState() {
   return {
     chat: config.lastChat,
-    fontsOpen,
+    panel,
+    socrates: PANELS.includes(panel) ? socrates.view() : null,
     theme: config.theme,
     font: config.font,
     fontScale: config.fontScale,
@@ -1194,7 +1237,7 @@ function setCharacter(id) {
 function buildMenuTemplate() {
   const page = isPopupVisible()
     ? [
-        { label: '새로 고침', click: () => activePane().view.webContents.reload() },
+        { label: '새로 고침', click: () => (PANELS.includes(panel) ? socrates.refresh(true) : activePane() && activePane().view.webContents.reload()) },
         { label: '클로드 앱에서 열기', visible: !!openProjectId(), click: () => openInDesktopApp() },
       ]
     : [{ label: '열기', accelerator: HOTKEY, registerAccelerator: false, click: () => showPopup() }];
@@ -1203,6 +1246,7 @@ function buildMenuTemplate() {
     ...page,
     { type: 'separator' },
     { label: '클로드 프로젝트 목록', click: () => openClaudePage(CLAUDE_PROJECTS_URL) },
+    { label: '소크 연결 끊기', sublabel: socrates.account() || undefined, visible: socrates.account() !== null, click: () => socrates.disconnect() },
     { type: 'separator' },
     {
       label: '채팅창 디자인',
@@ -1211,8 +1255,7 @@ function buildMenuTemplate() {
     {
       label: '글꼴',
       click: () => {
-        showPopup();
-        setFonts(true);
+        showPanel('fonts');
       },
     },
     {
@@ -1446,15 +1489,19 @@ function registerIpc() {
     return buildState();
   });
 
+  // --- 일정 · 시트 · 글꼴 화면 ---
+  ipcMain.handle('panel:show', (_event, name) => {
+    if (name === '' || PANELS.includes(name)) showPanel(name);
+    return buildState();
+  });
+  ipcMain.handle('socrates:connect', (_event, home) => socrates.connect(home));
+  ipcMain.on('sheet:open', (_event, id) => openSheet(id));
+
   // --- 펼친 단추 ---
   ipcMain.on('fan:pick', (_event, id) => fanOpen && pickFromFan(id));
   ipcMain.on('fan:close', () => closeFan());
 
   // --- 글꼴 ---
-  ipcMain.handle('fonts:close', () => {
-    setFonts(false);
-    return buildState();
-  });
   ipcMain.handle('fonts:list', () => listFonts().catch(() => []));
   ipcMain.handle('fonts:set', (_event, payload) => setFont(payload));
 
@@ -1532,6 +1579,7 @@ function init() {
   app.userAgentFallback = buildChromeUserAgent();
 
   loadConfig();
+  startSocrates();
   registerIpc();
   createPetWindow();
   createPopupWindow();
@@ -1540,6 +1588,7 @@ function init() {
   setTimeout(() => {
     ensureViewLoaded();
     updateViewBounds();
+    socrates.refresh();
   }, PRELOAD_MS);
   createTray();
   registerShortcuts();
@@ -1562,6 +1611,7 @@ function init() {
     savePopupSize();
   });
   app.on('will-quit', () => {
+    socrates.stop();
     try {
       globalShortcut.unregisterAll();
     } catch (_) {
