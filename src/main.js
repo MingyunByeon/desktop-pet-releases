@@ -1677,6 +1677,7 @@ function registerIpc() {
     return buildState();
   });
   ipcMain.handle('socrates:connect', (_event, home) => socrates.connect(home));
+  ipcMain.handle('todo:add', (_event, text, day) => socrates.add(String(text), String(day)));
   ipcMain.on('sheet:open', (_event, id) => openSheet(id));
 
   // --- 펼친 단추 ---

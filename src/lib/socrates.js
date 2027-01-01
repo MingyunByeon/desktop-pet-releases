@@ -1,19 +1,23 @@
 'use strict';
 
 /**
- * 소크(교사 대시보드)와 잇기. 시트 목록, 일정, 할 일을 읽기만 한다.
+ * 소크(교사 대시보드)와 잇기. 시트 목록, 일정, 할 일을 읽는다.
  *
  *  - 연결: 브라우저로 소크의 연결 화면을 열고, 사용자가 [펫에 연결]을 누르면 이 PC 안(127.0.0.1)에서 코드를 받는다.
  *    코드는 이 프로그램이 만든 임의 값(verifier)이 있어야만 쓸 수 있다.
  *  - 소크가 암호화해 준 연결 값과 받아 둔 목록은 윈도우 계정으로 잠가 이 PC 에만 둔다. 구글 접근 토큰은 메모리에만 둔다.
+ *  - 쓰는 것은 할 일 더하기 하나뿐이다. 소크의 자료(data.json)는 건드리지 않고, 소크가 만든 inbox 폴더에 파일 하나를 새로 넣는다.
+ *    소크가 그 파일을 받아 할 일로 더하고 지운다. 그때까지는 pending 에 두고 여기에서만 보인다. 폴더가 없으면 더할 수 없다.
  *  - 자료는 구글에서 바로 받는다. 받지 못하면 지난번 것을 그대로 보인다.
  */
 const http = require('http');
 const crypto = require('crypto');
 const { AHEAD, SHAPE, toDate, shelf, pick, toEvent, agenda } = require('./agenda');
 const { dueAlerts } = require('./alerts');
+const { parseLine } = require('./line');
 
 const DRIVE = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3';
 const WAIT_MS = 10 * 60 * 1000; // 브라우저에서 연결을 마칠 때까지 기다리는 시간
 const ACCESS_MS = 45 * 60 * 1000;
@@ -49,6 +53,7 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
   let job = null;
   let triedAt = 0;
   let failed = false;
+  let lastTry = null; // 못 보낸 할 일. 같은 것을 다시 보내면 같은 id 로 보내 두 번 들어가지 않게 한다
   let turn = 0; // 연결을 끊거나 새로 이으면 는다. 그 전에 보낸 요청의 답은 버린다
 
   const store = (next) => {
@@ -70,11 +75,11 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
     }
   }
 
-  async function google(url) {
+  async function google(url, init = {}) {
     for (let again = false; ; again = true) {
       if (!access || Date.now() - access.at > ACCESS_MS) access = { token: (await server(data.home, { token: data.token })).access_token, at: Date.now() };
       try {
-        return await request(url, { headers: { Authorization: `Bearer ${access.token}` } });
+        return await request(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${access.token}` } });
       } catch (err) {
         if (err.status !== 401 || again) throw err;
         access = null; // 접근 토큰만 끝난 것이면 새로 받아 한 번 더
@@ -94,7 +99,44 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
     }
     if (!file) return {};
     if (file.id === data.file && file.modifiedTime === data.modified && data.pickedOn === today && data.shape === SHAPE) return {};
-    return { ...pick(await google(`${DRIVE}/files/${file.id}?alt=media`), today), file: file.id, modified: file.modifiedTime, pickedOn: today };
+    const all = await google(`${DRIVE}/files/${file.id}?alt=media`);
+    const got = new Set((Array.isArray(all.todos) ? all.todos : []).map((t) => t && t.id)); // 끝냈거나 지운 것도 소크가 받은 것이다
+    return { ...pick(all, today), got, file: file.id, modified: file.modifiedTime, pickedOn: today };
+  }
+
+  /** 소크가 만들어 둔 inbox 폴더 */
+  async function findInbox() {
+    const root = data.file && (await google(`${DRIVE}/files/${data.file}?fields=parents`)).parents?.[0];
+    return (root && (await find(`name = 'inbox' and mimeType = 'application/vnd.google-apps.folder' and '${root}' in parents`)))?.id;
+  }
+
+  /** 할 일 하나를 더한다. @returns {{ error?: string, date?: string }} */
+  async function add(text, day) {
+    const today = toDate(new Date());
+    const line = data.token && data.inbox && parseLine(text, /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today ? day : today, today);
+    if (!line) return { error: '할 일을 적어 주세요.' };
+    const key = JSON.stringify(line);
+    if (!lastTry || lastTry.key !== key) lastTry = { key, id: crypto.randomUUID() };
+    const { id } = lastTry;
+    const mine = turn;
+    const part = (body) => `--${id}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(body)}\r\n`;
+    try {
+      await google(UPLOAD, {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${id}` },
+        body: part({ name: `todo-${id}.json`, parents: [data.inbox], mimeType: 'application/json' }) + part({ id, title: line.title, dueDate: line.due }) + `--${id}--`,
+      });
+    } catch (err) {
+      if (mine !== turn) return {};
+      if (err instanceof Lost) drop(true);
+      else if (err.status === 404) { store({ ...data, inbox: undefined }); onChange(); }
+      return { error: '보내지 못했습니다. 인터넷 연결을 확인해 주세요.' };
+    }
+    if (mine !== turn) return {};
+    lastTry = null;
+    store({ ...data, pending: [...(data.pending || []), { id, title: line.title, due: line.due, updatedAt: Date.now() }] });
+    onChange();
+    return { date: line.due };
   }
 
   async function readEvents(ids, today) {
@@ -116,9 +158,14 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
         if (mine !== turn) return;
         store({ ...data, account });
       }
-      const file = await readFile(today);
+      const { got, ...file } = await readFile(today);
       if (mine !== turn) return;
-      if (file.file) { store({ ...data, ...file }); onChange(); }
+      if (file.file) { store({ ...data, ...file, pending: (data.pending || []).filter((t) => !got.has(t.id)) }); onChange(); }
+      if (!data.inbox) {
+        const inbox = await findInbox();
+        if (mine !== turn) return;
+        store({ ...data, inbox });
+      }
       const events = await readEvents(data.calendarIds || [], today);
       if (mine !== turn) return;
       store({ ...data, events, syncedAt: Date.now() });
@@ -212,14 +259,16 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
       loading: !!job && !data.syncedAt,
       stale: failed && data.syncedAt ? new Date(data.syncedAt).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '',
       failed: failed && !data.syncedAt,
+      canAdd: !!data.inbox,
       shelf: shelf(data.folders || [], data.links || []),
-      agenda: agenda(data.events || [], data.todos || [], data.marks || {}, today),
+      agenda: agenda(data.events || [], [...(data.todos || []), ...(data.pending || [])], data.marks || {}, today),
     };
   }
 
   return {
     connect,
     refresh,
+    add,
     view,
     disconnect: () => { stopWaiting(); drop(false); },
     account: () => (data.token ? data.account || '' : null),

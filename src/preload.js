@@ -21,6 +21,7 @@ const api = {
 
   // ---- 일정 · 시트 (''이면 대화 화면으로) ----
   showPanel: (name) => ipcRenderer.invoke('panel:show', name),
+  addTodo: (text, day) => ipcRenderer.invoke('todo:add', text, day),
   connectSocrates: (home) => ipcRenderer.invoke('socrates:connect', home),
   openSheet: (id) => ipcRenderer.send('sheet:open', id),
 

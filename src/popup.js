@@ -43,6 +43,7 @@
       if (fontsShown) loadFonts();
     }
     listPanel.classList.toggle('hidden', !state.socrates);
+    $('add').classList.toggle('hidden', !(state.panel === 'schedule' && state.socrates && state.socrates.canAdd));
     if (state.panel !== 'schedule') { day = ''; allDues = false; } // 일정은 열 때마다 오늘부터
     if (state.socrates) renderList();
     else for (const node of [listPick, year]) node.classList.add('hidden');
@@ -154,6 +155,8 @@
   /** 오늘부터 두 주. 날짜를 고르면 그날의 일정과 할 일만 나온다 */
   function dayList({ days, dues }) {
     const open = days.find((d) => d.date === day) || days[0];
+    const [, month, date] = open.date.split('-').map(Number);
+    $('addLine').placeholder = `${open === days[0] ? '오늘' : `${month}/${date}`} 할 일`;
     const rows = open.items.map((item) => {
       const dot = el('span', item.color ? 'dot' : 'dot todo');
       if (item.color) dot.style.background = item.color;
@@ -165,6 +168,20 @@
       rows: [...(open === days[0] ? dueRows(dues) : []), ...(rows.length ? rows : [note('일정 없음')])],
     };
   }
+
+  // 한 줄로 적으면 고른 날짜의 할 일로 더한다. 맨 앞에 날짜를 적으면 그날로
+  $('add').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const line = $('addLine');
+    if (line.readOnly || !line.value.trim()) return;
+    toast.classList.add('hidden');
+    line.readOnly = true;
+    const done = await api.addTodo(line.value, day).finally(() => { line.readOnly = false; });
+    if (done.error) return showError(done.error);
+    line.value = '';
+    day = done.date || day;
+    renderList();
+  });
 
   $('connect').addEventListener('submit', async (event) => {
     event.preventDefault();

@@ -53,7 +53,7 @@ const { toDate, addDays } = require('../src/lib/agenda');
 const today = toDate(new Date());
 const at = (n, time) => new Date(`${addDays(today, n)}T${time}:00`).toISOString();
 const SHEET = 'https://docs.google.com/spreadsheets/d/aaaaaaaaaaaaaaaaaaaaaaaa/edit';
-const soc = { on: true, net: true, challenge: '', calls: [], modified: '1', access: 'at1' };
+const soc = { on: true, net: true, challenge: '', calls: [], modified: '1', access: 'at1', inbox: false, lost: false, sent: [] };
 const DATA = {
   settings: { calendarIds: ['work'], periods: [{ no: 5, start: '13:40', end: '14:25' }] },
   students: [{ id: 's1', name: '가상하나' }],
@@ -92,7 +92,14 @@ app.whenReady().then(() => {
     if (path.endsWith('/about')) return Response.json({ user: { emailAddress: 'teacher@example.com' } });
     if (path.endsWith('/calendarList')) return Response.json({ items: [{ id: 'main', primary: true }, { id: 'work', backgroundColor: '#7fb2e5' }] });
     if (path.includes('/calendars/work/events')) return Response.json({ items: EVENTS });
-    if (path.endsWith('/files/data1')) return Response.json(url.searchParams.get('alt') ? DATA : { id: 'data1', modifiedTime: soc.modified });
+    if (path.endsWith('/files/data1')) return Response.json(url.searchParams.get('alt') ? DATA : { id: 'data1', modifiedTime: soc.modified, parents: ['folder1'] });
+    if (path.startsWith('/upload/')) {
+      if (!soc.inbox) return Response.json({}, { status: 404 });
+      const [meta, body] = (await req.text()).split(/--[0-9a-f-]{36}(?:--)?(?:\r\n)?/).filter(Boolean).map((p) => JSON.parse(p.split('\r\n\r\n')[1]));
+      soc.sent.push({ meta, body });
+      return soc.lost ? Response.error() : Response.json({ id: 'f' + soc.sent.length });
+    }
+    if (path.endsWith('/files') && url.searchParams.get('q').includes("'inbox'")) return Response.json({ files: soc.inbox && url.searchParams.get('q').includes("'folder1' in parents") ? [{ id: 'inbox1' }] : [] });
     if (path.endsWith('/files')) return Response.json({ files: [url.searchParams.get('q').includes('data.json') ? { id: 'data1', modifiedTime: soc.modified } : { id: 'folder1' }] });
     return Response.json({}, { status: 404 });
   });
@@ -374,8 +381,30 @@ app.whenReady().then(async () => {
   await pickList(0);
   const raw = fs.readFileSync(path.join(dir, 'socrates.bin')); const plain = safeStorage.decryptString(raw);
   check('연결 값은 잠가 두고 학생 자료는 남기지 않음', plain.includes('sealed-token') && !raw.toString('latin1').includes('sealed-token') && !plain.includes('가상하나') && !fs.readFileSync(path.join(dir, 'config.json'), 'utf8').includes('soc.example'));
-  check('읽기만 함', soc.calls.every((c) => c.startsWith('GET ') || c === 'POST soc.example/api/auth/widget' || c === 'POST other.example/api/auth/widget'), soc.calls.filter((c) => !c.startsWith('GET')));
+  check('할 일을 적기 전에는 읽기만 함', soc.calls.every((c) => c.startsWith('GET ') || c === 'POST soc.example/api/auth/widget' || c === 'POST other.example/api/auth/widget'), soc.calls.filter((c) => !c.startsWith('GET')));
   const reload = async () => { await menu(); await wait(50); item(lastMenu, '새로 고침').click(); await wait(500); };
+  // 한 줄로 할 일 더하기
+  await press(); await choose('schedule'); await wait(300);
+  const addLine = async (t) => { await run(pop, `document.getElementById('addLine').value=${JSON.stringify(t)};document.getElementById('add').requestSubmit()`); await wait(300); };
+  check('소크에 받는 폴더가 없으면 적는 칸도 없음', await hidden('add'));
+  soc.inbox = true; await reload();
+  check('폴더가 생기면 적는 칸이 보임', !(await hidden('add')) && (await run(pop, `document.getElementById('addLine').placeholder`)) === '오늘 할 일');
+  await pickList(3); check('고른 날짜가 적는 칸에 보임', (await run(pop, `document.getElementById('addLine').placeholder`)) === `${md(3)} 할 일`);
+  await addLine('출석부 확인'); const sent = soc.sent.at(-1);
+  check('고른 날의 할 일로 새 파일 하나만 만듦', soc.sent.length === 1 && sent.meta.parents.join() === 'inbox1' && sent.meta.name === `todo-${sent.body.id}.json` && sent.body.title === '출석부 확인' && sent.body.dueDate === addDays(today, 3) && (await lines()).join('|') === '출석부 확인', [soc.sent, await lines()]);
+  await addLine(`${md(5)} 협의록 확인`); check('맨 앞에 적은 날짜로 넣고 그날을 보임', soc.sent.at(-1).body.dueDate === addDays(today, 5) && (await picks2())[5].startsWith('*') && (await lines()).join('|') === '연수|09:00|협의록 확인', await lines());
+  await shot('todo');
+  soc.lost = true; await addLine('내일 책 반납'); const first = soc.sent.at(-1).body.id;
+  check('답을 못 받으면 알리고 적은 것이 남음', (await toast()).includes('보내지 못했습니다') && (await run(pop, `document.getElementById('addLine').value`)) === '내일 책 반납');
+  soc.lost = false; await run(pop, `document.getElementById('add').requestSubmit()`); await wait(300);
+  check('다시 보내도 같은 할 일', soc.sent.at(-1).body.id === first && (await lines()).join('|') === '방학|종일|책 반납' && (await run(pop, `document.getElementById('addLine').value`)) === '', await lines());
+  await reload(); check('소크가 받기 전까지 그대로 보임', (await lines()).includes('책 반납'));
+  DATA.todos.push({ id: first, title: '책 반납', done: true, updatedAt: 9 }); soc.modified = '1b'; await reload();
+  check('소크가 받은 뒤에는 소크의 상태를 따름', (await lines()).join('|') === '방학|종일' && (await pickList(3), (await lines()).join('|') === '출석부 확인'), await lines());
+  check('고치거나 지우는 요청은 없음', soc.calls.every((c) => /^(GET|POST) /.test(c)) && soc.calls.filter((c) => c.startsWith('POST') && c.includes('googleapis')).every((c) => c === 'POST www.googleapis.com/upload/drive/v3/files'), soc.calls.filter((c) => !c.startsWith('GET')));
+  soc.inbox = false; await addLine('없어진 폴더'); await wait(100); check('폴더가 없어지면 칸도 사라짐', (await hidden('add')) && (await toast()).includes('보내지 못했습니다'));
+  await press(); await choose('sheets'); await wait(300);
+
   soc.access = 'at2'; DATA.sheetLinks[2].title = '새 이름'; soc.modified = '2'; await reload();
   check('접근 값이 끝나도 새로 받고, 바뀐 이름이 보임', (await lines()).includes('새 이름') && (await hidden('stale')), await lines());
   soc.net = false; await reload(); check('인터넷이 끊기면 받아 둔 목록과 받은 때', (await lines()).includes('새 이름') && !(await hidden('stale')), await lines()); soc.net = true;
@@ -437,6 +466,14 @@ app.whenReady().then(async () => {
   // 일정 알림
   {
     const { titleTime, isPrivate, dueAlerts, bubblePlace } = require('../src/lib/alerts.js');
+    const { parseLine } = require('../src/lib/line.js');
+    const line = (t) => { const r = parseLine(t, '2027-03-05', '2027-03-02'); return r && `${r.due.slice(2)} ${r.title}`; };
+    const odd = Object.entries({
+      ' 책  반납 ': '27-03-05 책 반납', '3/7 협의록 확인': '27-03-07 협의록 확인', '3월 7일까지 협의록': '27-03-07 협의록', '3/7(일) 협의록': '27-03-07 협의록',
+      '1/7 협의록': '28-01-07 협의록', '내일 책 반납': '27-03-03 책 반납', '모레까지 제출': '27-03-04 제출', '오늘의 질문 정리': '27-03-05 오늘의 질문 정리', '내일': '27-03-05 내일',
+      '2/30 확인': '27-03-05 2/30 확인', '1/2학기 계획': '27-03-05 1/2학기 계획', '13/2 확인': '27-03-05 13/2 확인', '3/7': '27-03-05 3/7', '  ': null,
+    }).filter(([t, want]) => line(t) !== want).map(([t]) => [t, line(t)]);
+    check('한 줄에서 날짜와 할 일을 읽음', !odd.length, odd);
     const periods = [{ no: 3, start: '11:05' }, { no: 5, start: '13:40' }];
     const wrong = Object.entries({
       '15:50 사정회 (정보실)': '15:50', '16시 퇴임식': '16:00', '1310 관리위원회': '13:10', '5교시 예방교육': '13:40', '3-4교시 행사': '11:05', '4시 30분 협의회': '16:30', '오전 9시 회의': '09:00',

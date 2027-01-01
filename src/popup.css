@@ -88,6 +88,9 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
 .sheet:hover { background: var(--pick); }
 .sheet svg { width: 16px; height: 16px; stroke: var(--soft); }
 
+.add { flex: none; padding: 8px 12px 12px; background: #ffffff; }
+.add .input { width: 100%; }
+
 /* 글꼴 */
 .fonts { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 0; background: #ffffff; }
 .sample { align-self: flex-end; flex: none; max-width: 100%; margin: 0 0 12px; padding: 8px 14px; border-radius: var(--r); background: var(--pick); font: calc(15px * var(--scale, 1))/1.5 var(--chat-font, inherit); }
