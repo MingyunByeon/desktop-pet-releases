@@ -13,6 +13,8 @@ const B = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const CHAT = 'https://claude.ai/chat/99999999-1111-4222-8333-444444444444';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-test-'));
 app.setPath('userData', dir);
+// 시험하는 PC 의 '애니메이션 효과' 설정과 상관없이 같은 결과가 나오게 한다
+app.commandLine.appendSwitch(process.env.STILL ? 'force-prefers-reduced-motion' : 'force-prefers-no-reduced-motion');
 // 1.2.0 을 쓰던 사람이 새 판으로 바꾼 경우: 동작·캐릭터 설정이 없는 옛 설정 파일
 const OLD = { version: 1, projects: [], lastSelectedProjectId: null, alwaysOnTop: true, theme: 'white', font: '', fontScale: 100, characterImage: null, petPosition: { x: 500, y: 400 }, popupSize: { width: 480, height: 680 } };
 fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(OLD));
@@ -153,8 +155,11 @@ app.whenReady().then(async () => {
   // 디자인
   await click('btnMore'); await wait(200);
   check('⋯ 메뉴', !!item(lastMenu, '채팅창 디자인', '메신저'));
-  const bubble = '[data-user-message-bubble]';
+  const bubble = '.cds-message-bubble';
   check('기본 디자인 적용', (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)', await style(bubble, 'backgroundColor'));
+  const inner = '[data-testid="user-message"]';
+  check('예전 말풍선에도 적용', (await style('[data-user-message-bubble]', 'backgroundColor')) === 'rgb(232, 243, 255)');
+  check('말풍선이 한 겹', (await style(inner, 'backgroundColor')) === 'rgba(0, 0, 0, 0)' && (await style(inner, 'borderTopLeftRadius')) === '0px' && (await style(bubble, 'paddingLeft')) === '16px');
   item(lastMenu, '채팅창 디자인', '메신저').click(); await wait(300);
   check('메신저로 바꾸기', (await style(bubble, 'backgroundColor')) === 'rgb(207, 227, 251)' && readConfig().theme === 'talk');
   view().webContents.reload(); await wait(700);
@@ -181,6 +186,7 @@ app.whenReady().then(async () => {
   if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); await run(pop, `document.getElementById('fontSearch').value='';document.getElementById('fontSearch').dispatchEvent(new Event('input'))`); await wait(500); fs.writeFileSync(path.join(process.env.SHOTS, 'fonts-top.png'), (await pop.webContents.capturePage()).toPNG()); }
   await click('btnFontClose'); await wait(400);
   check('대화 글꼴이 바뀜', (await style('.font-claude-response p', 'fontFamily')).startsWith(`"${family}"`) && (await style('.font-claude-response', 'zoom')) === '1.2');
+  check('내 말풍선 글자도 한 번만 커짐', (await style(inner, 'zoom')) === '1.2' && (await style(bubble, 'zoom')) === '1');
   check('위쪽 줄 글꼴이 바뀜', (await run(pop, `getComputedStyle(document.getElementById('projectSelect')).fontFamily`)).startsWith(`"${family}"`));
   check('코드는 고정폭', (await style('.font-claude-response code', 'fontFamily')).startsWith('D2Coding'), await style('.font-claude-response code', 'fontFamily'));
   await run(pop, `claudePet.setFont({font:'x"}body{display:none} \\\\',scale:999})`); await wait(200);

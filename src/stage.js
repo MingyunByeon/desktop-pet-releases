@@ -286,7 +286,8 @@
   }
 
   // ------------------------------------------------------------------ 마우스·대화창 소식
-  const react = (id) => { if (!still.matches) play(id); };
+  // 윈도우의 애니메이션 효과를 꺼 두면 스스로 움직이지 않는다. 메뉴로 재운 낮잠에서는 깨어난다.
+  const react = (id) => { if (!still.matches || id === 'wake') play(id); };
   const on = {
     hover: () => {
       lastTouch = performance.now();

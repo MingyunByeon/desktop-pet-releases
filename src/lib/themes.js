@@ -14,10 +14,12 @@ const ROOT = 'html:not([data-mode="dark"]):not(.dark):not(.darkTheme)';
 const S = {
   header: ['[data-testid="chat-header"]', '[data-cds-part="toolbar-ground"]'],
   sidebar: ['aside[aria-label="Sidebar"]', 'nav[aria-label="Sidebar"]', '.dframe-sidebar'],
-  user: ['[data-user-message-bubble="true"]', '[data-testid="user-message"]:not([data-user-message-bubble="true"] *)'],
+  // 말풍선 바깥 상자만 칠한다. 안쪽 글 상자(user-message)까지 칠하면 말풍선이 두 겹으로 보인다.
+  user: ['.cds-message-bubble', '[data-user-message-bubble="true"]'],
+  userText: ['[data-testid="user-message"]'],
   answer: ['.font-claude-response:not(.font-claude-response *)'],
   input: ['[data-testid="chat-input"]'],
-  composer: ['[data-cds="ChatComposer"] .bg-surface-3'],
+  composer: ['[data-cds="ChatComposer"] .bg-surface-3:not(.bg-surface-3 *)', '[data-cds="ChatComposer"] [data-cds-part="composer-card"]'],
 };
 const rule = (list, body) => `${list.map((s) => `${ROOT} ${s}`).join(',\n')} { ${body} }`;
 
@@ -32,10 +34,13 @@ function buildCss(t) {
       --cds-shadow-composer: none !important;
     }`,
     `${ROOT}, ${ROOT} * { scrollbar-width: thin; scrollbar-color: rgba(110, 125, 145, .35) transparent; }`,
+    // 말풍선 이름표가 바뀌어도 색은 남도록 클로드가 쓰는 색 이름도 함께 바꾼다
+    `${ROOT}, ${ROOT} [data-cds="UserMessage"] { --cds-bg-user-message: ${t.user} !important; --cds-bg-user-message-personal: ${t.user} !important; }`,
     `${ROOT} body { background-color: ${t.page} !important; }`,
     rule(S.header, `background: ${t.page} !important; box-shadow: none !important;`),
     rule(S.sidebar, `background: ${t.side} !important;`),
     rule(S.user, `background: ${t.user} !important; color: ${t.userText} !important; border: 0 !important; border-radius: ${t.userRadius} !important;`),
+    rule(S.userText, `color: ${t.userText} !important;`),
     t.answer ? rule(S.answer, t.answer) : '',
     rule(S.composer, `background: ${t.composer} !important;`),
   ].join('\n');
@@ -52,7 +57,7 @@ function cleanFont(name) {
 /** 대화 글자의 글꼴과 크기. 코드는 고정폭을 지킨다. */
 function fontCss(theme, font, scale) {
   if (theme === 'none' && !font && scale === 100) return '';
-  const box = [...S.answer, ...S.user, ...S.input];
+  const box = [...S.answer, ...S.userText, ...S.input];
   const parts = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, strong, em, a, .font-claude-response-body';
   const family = `${font ? `"${font}", ` : ''}${BASE_FONT}`;
   return [

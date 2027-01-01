@@ -1,7 +1,7 @@
 {
   "name": "claude-pet",
   "productName": "ClaudePet",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "바탕화면의 펫을 누르면 클로드 프로젝트 대화창이 뜨는 개인용 윈도우 프로그램",
   "main": "src/main.js",
   "author": "desktop-pet",
