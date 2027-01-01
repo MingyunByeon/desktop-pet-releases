@@ -7,26 +7,24 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
+  <!-- 어느 화면이나 짜임이 같다: 이름, 고르는 줄, 고른 것. 대화일 때는 줄 아래를 클로드 화면이 덮는다. -->
   <header id="header" class="header">
-    <button id="tabProject" class="icon-btn" type="button" title="프로젝트" aria-label="프로젝트">
-      <svg viewBox="0 0 24 24"><path d="M3.8 7.5a2 2 0 0 1 2-2h3.7l2.2 2.4h6.5a2 2 0 0 1 2 2v7.1a2 2 0 0 1-2 2H5.8a2 2 0 0 1-2-2z"/></svg>
-    </button>
-    <button id="tabDuet" class="icon-btn" type="button" title="듀엣" aria-label="듀엣">
-      <svg viewBox="0 0 24 24"><path d="M9.5 4.5c3.3 0 5.8 2 5.8 4.7s-2.5 4.7-5.8 4.7c-.7 0-1.3-.1-1.9-.2l-3 1.3.6-2.5C4.3 11.6 3.7 10.5 3.7 9.2c0-2.7 2.5-4.7 5.8-4.7z"/><path d="M18 10.3c1.5.8 2.4 2.1 2.4 3.6 0 1.1-.5 2.1-1.3 2.9l.5 2.3-2.7-1.1c-.5.1-1 .2-1.6.2-2 0-3.7-.8-4.7-2"/></svg>
-    </button>
-    <button id="tabSheets" class="icon-btn" type="button" title="시트" aria-label="시트">
-      <svg viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="3"/><path d="M4 9.7h16M4 14.6h16M10 9.7v9.8"/></svg>
-    </button>
-    <button id="tabSchedule" class="icon-btn" type="button" title="일정" aria-label="일정">
-      <svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10.3h16M8.5 3.5v4M15.5 3.5v4"/></svg>
-    </button>
-    <span class="grow"></span>
-    <button id="btnMore" class="icon-btn" type="button" title="메뉴" aria-label="메뉴">
-      <svg viewBox="0 0 20 20" class="dots"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></svg>
-    </button>
-    <button id="btnHide" class="icon-btn" type="button" title="닫기" aria-label="닫기">
-      <svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
-    </button>
+    <div class="top">
+      <button id="btnFontClose" class="icon-btn back hidden" type="button" title="뒤로" aria-label="뒤로"><svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg></button>
+      <h1 id="title"></h1>
+      <select id="year" class="year hidden" aria-label="묶음"></select>
+      <button id="btnHide" class="icon-btn close" type="button" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+    <div id="chatPick" class="pick">
+      <button id="tabProject" type="button">프로젝트</button>
+      <button id="tabDuet" type="button">듀엣</button>
+    </div>
+    <div id="listPick" class="pick hidden"></div>
+    <div id="fontPick" class="pick hidden">
+      <button id="btnSmaller" type="button" title="작게" aria-label="작게"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      <span id="fontScale" class="scale">100%</span>
+      <button id="btnBigger" type="button" title="크게" aria-label="크게"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+    </div>
     <div id="progress" class="progress hidden"></div>
   </header>
 
@@ -36,21 +34,11 @@
       <button id="btnConnect" class="btn" type="submit">소크 연결</button>
       <p id="connectNote" class="note hidden">브라우저에서 <b>펫에 연결</b>을 눌러 주세요.</p>
     </form>
-    <p id="stale" class="note stale hidden"></p>
+    <p id="stale" class="note hidden"></p>
     <div id="list"></div>
   </section>
 
   <section id="fontPanel" class="fonts hidden" aria-label="글꼴">
-    <div class="fonts-head">
-      <button id="btnFontClose" class="icon-btn" type="button" title="뒤로" aria-label="뒤로">
-        <svg viewBox="0 0 20 20"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg>
-      </button>
-      <h1>글꼴</h1>
-      <span class="grow"></span>
-      <button id="btnSmaller" class="icon-btn" type="button" title="작게" aria-label="작게"><svg viewBox="0 0 20 20"><path d="M4.5 10h11"/></svg></button>
-      <span id="fontScale" class="scale">100%</span>
-      <button id="btnBigger" class="icon-btn" type="button" title="크게" aria-label="크게"><svg viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></svg></button>
-    </div>
     <p id="fontSample" class="sample">모두가 그렇게 해도 괜찮을까?</p>
     <input id="fontSearch" class="input" type="search" spellcheck="false" placeholder="찾기" aria-label="글꼴 찾기">
     <ul id="fontList" class="font-list"></ul>

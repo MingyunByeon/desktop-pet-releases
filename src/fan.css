@@ -4,25 +4,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .item {
   position: fixed; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; padding: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  border: 1px solid #e6eaee; border-radius: 50%; outline: none; cursor: pointer;
-  background: #ffffff; color: #4e5968; box-shadow: 0 3px 10px rgba(40, 55, 75, .16);
-  font: 600 11px/1.2 Pretendard, 'Malgun Gothic', '맑은 고딕', 'Noto Sans CJK KR', sans-serif; letter-spacing: -.02em;
+  border: 0; border-radius: 50%; outline: none; cursor: pointer;
+  background: #ffffff; color: #3a302a; box-shadow: 0 1px 2px rgba(58, 48, 42, .1), 0 5px 16px rgba(58, 48, 42, .15);
+  font: 12px/1.2 Pretendard, 'Malgun Gothic', '맑은 고딕', 'Noto Sans CJK KR', sans-serif;
   opacity: 0; pointer-events: none; will-change: transform, opacity;
   transform: translate(calc(var(--x) * .35), calc(var(--y) * .35)) scale(.4);
   transition: transform .13s ease-in, opacity .11s ease-in, background-color .12s;
 }
-.item.child { width: 56px; height: 56px; margin: -28px 0 0 -28px; font-size: 10.5px; transform: translate(var(--px), var(--py)) scale(.4); }
-.item svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.item.child svg { width: 20px; height: 20px; }
-.item .dot { stroke-width: 2.4; }
+.item svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
-.open .item:not(.child), .open.more .item.child {
+.open .item {
   opacity: 1; pointer-events: auto;
   transform: translate(var(--x), var(--y)) scale(var(--s, 1));
   transition: transform .24s cubic-bezier(.2, .9, .3, 1.18) var(--d, 0s), opacity .14s ease-out var(--d, 0s), background-color .12s;
 }
-.open .item:hover, .open .item:focus-visible, .open.more #claude { background: #eef4fa; color: #35506f; }
+.open .item:hover, .open .item:focus-visible { background: #f5f1ec; }
 .open .item:hover { --s: 1.06; --d: 0s; }
 .open .item:active { --s: .96; }
 
-@media (prefers-reduced-motion: reduce) { .item, .open .item:not(.child), .open.more .item.child { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .item, .open .item { transition: none; } }

@@ -1,6 +1,6 @@
 'use strict';
 
-/** 팝업 창(위쪽 줄 + 시트 목록·일정·글꼴 화면). 클로드 화면은 본체가 그 아래에 덮어 그린다. */
+/** 팝업 창(이름과 고르는 줄 + 시트 목록·일정·글꼴 화면). 클로드 화면은 본체가 그 아래에 덮어 그린다. */
 (() => {
   const api = window.claudePet;
   const $ = (id) => document.getElementById(id);
@@ -8,7 +8,9 @@
   const toast = $('toast');
 
   const tabs = { project: $('tabProject'), duet: $('tabDuet') };
-  const panels = { sheets: $('tabSheets'), schedule: $('tabSchedule') };
+  const NAMES = { sheets: '시트', schedule: '일정', fonts: '글꼴' };
+  const year = $('year');
+  const listPick = $('listPick');
   const listPanel = $('listPanel');
   const list = $('list');
 
@@ -27,11 +29,12 @@
     if (!next) return;
     state = next;
     document.documentElement.dataset.theme = state.theme;
-    const shown = state.panel in panels ? state.panel : state.chat;
-    for (const [name, tab] of Object.entries({ ...tabs, ...panels })) {
-      tab.classList.toggle('accent', shown === name);
-      tab.setAttribute('aria-pressed', String(shown === name));
-    }
+    document.documentElement.toggleAttribute('data-list', !!state.socrates);
+    $('title').textContent = NAMES[state.panel] || 'Claude';
+    for (const [name, tab] of Object.entries(tabs)) tab.setAttribute('aria-pressed', String(state.chat === name));
+    $('chatPick').classList.toggle('hidden', !!state.panel);
+    $('fontPick').classList.toggle('hidden', state.panel !== 'fonts');
+    $('btnFontClose').classList.toggle('hidden', state.panel !== 'fonts');
     if (state.loading) toast.classList.add('hidden'); // 다시 불러오면 앞선 오류 알림을 치운다
     progress.classList.toggle('hidden', state.panel ? !(state.socrates && state.socrates.loading) : !state.loading);
     fontPanel.classList.toggle('hidden', state.panel !== 'fonts');
@@ -40,7 +43,9 @@
       if (fontsShown) loadFonts();
     }
     listPanel.classList.toggle('hidden', !state.socrates);
+    if (state.panel !== 'schedule') day = ''; // 일정은 열 때마다 오늘부터
     if (state.socrates) renderList();
+    else for (const node of [listPick, year]) node.classList.add('hidden');
     renderFont();
   }
 
@@ -51,13 +56,20 @@
     node.append(...children);
     return node;
   };
-  const SHEET_ICON = $('tabSheets').querySelector('svg');
+  const note = (text) => el('div', 'row none', text);
+  const GO = (() => {
+    const box = document.createElement('div');
+    box.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L16 8M9.5 8H16v6.5"/></svg>';
+    return box.firstChild;
+  })();
   let listKey = '';
-  let top = localStorage.getItem('sheets:top'); // 마지막에 본 맨 위 폴더
+  let top = localStorage.getItem('sheets:top'); // 마지막에 본 맨 위 폴더와 폴더
+  let folder = localStorage.getItem('sheets:folder');
+  let day = '';
 
   function renderList() {
     const s = state.socrates;
-    const key = JSON.stringify([state.panel, s, top]);
+    const key = JSON.stringify([state.panel, s, top, folder, day]);
     if (key === listKey) return; // 그대로면 다시 그리지 않는다(보던 자리가 움직이지 않게)
     const moved = !listKey.startsWith(`["${state.panel}"`);
     listKey = key;
@@ -67,50 +79,73 @@
     $('connectNote').classList.toggle('hidden', !s.waiting);
     $('stale').textContent = s.failed ? '받지 못했습니다. 인터넷 연결을 확인해 주세요.' : s.stale ? `${s.stale}에 받은 것입니다.` : '';
     $('stale').classList.toggle('hidden', !$('stale').textContent);
-    list.replaceChildren(...(!s.connected ? [] : state.panel === 'sheets' ? sheetCards(s.shelf) : agendaDays(s.agenda)));
+    const empty = { years: [], picks: [], rows: [] };
+    const now = !s.connected || s.loading || s.failed ? empty : state.panel === 'sheets' ? sheetList(s.shelf) : dayList(s.agenda);
+    year.replaceChildren(...now.years.map((y) => new Option(y.name, y.id, false, y.on)));
+    year.disabled = now.years.length < 2;
+    year.classList.toggle('hidden', !now.years.length);
+    renderPicks(now.picks, moved);
+    list.replaceChildren(...now.rows);
     if (moved) listPanel.scrollTop = 0;
   }
 
-  /** 소크의 구글 시트 탭: 맨 위 폴더를 고르면 그 안의 폴더가 카드로, 시트가 줄로 보인다 */
-  function sheetCards(shelf) {
+  /** 고르는 줄. 고르면 아래에 그것만 나온다 */
+  function renderPicks(picks, moved) {
+    const left = listPick.scrollLeft;
+    const held = listPick.contains(document.activeElement);
+    listPick.replaceChildren(...picks.map((p) => {
+      const button = el('button', p.cls || '', ...p.face);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(p.on));
+      button.addEventListener('click', () => { p.pick(); renderList(); listPanel.scrollTop = 0; });
+      return button;
+    }));
+    listPick.classList.toggle('hidden', !picks.length);
+    listPick.scrollLeft = moved ? 0 : left;
+    const on = listPick.querySelector('[aria-pressed=true]');
+    if (!on) return;
+    if (held) on.focus({ preventScroll: true });
+    on.scrollIntoView({ inline: moved ? 'nearest' : 'center', block: 'nearest', behavior: held && !still.matches ? 'smooth' : 'instant' });
+  }
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  listPick.addEventListener('wheel', (event) => { listPick.scrollLeft += event.deltaY; }, { passive: true }); // 세로 휠로도 넘긴다
+
+  /** 소크의 구글 시트 탭: 이름 옆에서 맨 위 폴더를, 줄에서 그 안의 폴더를 고른다 */
+  function sheetList(shelf) {
     const now = shelf.find((f) => f.id === top) || shelf[0];
-    if (!now) return state.socrates.loading || state.socrates.failed ? [] : [el('p', 'note', '시트가 없습니다.')];
-    const chips = shelf.map((f) => {
-      const chip = el('button', 'chip' + (f === now ? ' on' : ''), f.name);
-      chip.addEventListener('click', () => {
-        top = f.id;
-        localStorage.setItem('sheets:top', top);
-        renderList();
-      });
-      return chip;
-    });
-    const cards = now.folders.map((folder) => el('section', 'card', el('h2', '', folder.name), ...folder.sheets.map((sheet) => {
-      const row = el('button', 'sheet', SHEET_ICON.cloneNode(true), el('span', '', sheet.title));
+    if (!now) return { years: [], picks: [], rows: [note('시트 없음')] };
+    const open = now.folders.find((f) => f.id === folder) || now.folders[0];
+    const rows = (open ? open.sheets : []).map((sheet) => {
+      const row = el('button', 'row sheet', el('span', 'text', sheet.title), GO.cloneNode(true));
+      row.type = 'button';
       row.addEventListener('click', () => api.openSheet(sheet.id));
       return row;
-    })));
-    return [el('div', 'chips', ...chips), ...cards];
-  }
-
-  const todoRow = (title, note) => el('div', 'row', el('span', 'box'), el('span', 'text', title), ...(note ? [el('span', 'time', note)] : []));
-  const block = (name, sub, rows) => el('section', 'day', el('h2', '', name, ...(sub ? [el('span', '', sub)] : [])), ...rows);
-
-  function agendaDays({ days, late, rest }) {
-    if (state.socrates.loading || state.socrates.failed) return [];
-    const events = days.map((day) => {
-      const rows = day.events.map((e) => {
-        const bar = el('span', 'bar');
-        bar.style.background = e.color;
-        return el('div', 'row', bar, ...(e.time ? [el('span', 'time', e.time)] : []), el('span', 'text', e.title));
-      });
-      rows.push(...day.todos.map((t) => todoRow(t)));
-      return block(day.name, day.sub, rows.length ? rows : [el('div', 'row', el('span', 'time', '일정 없음'))]);
     });
-    return [
-      ...(late.length ? [block('지난 할 일', '', late.map((t) => todoRow(t.title, t.note)))] : []),
-      ...events,
-      ...(rest.length ? [block('할 일', '', rest.map((t) => todoRow(t.title, t.note)))] : []),
-    ];
+    return {
+      years: shelf.map((f) => ({ id: f.id, name: f.name, on: f === now })),
+      picks: now.folders.map((f) => ({ face: [f.name], on: f === open, pick: () => keep('folder', f.id) })),
+      rows: rows.length ? rows : [note('시트 없음')],
+    };
+  }
+  function keep(name, id) {
+    if (name === 'top') top = id;
+    else folder = id;
+    localStorage.setItem('sheets:' + name, id);
+  }
+  year.addEventListener('change', () => { keep('top', year.value); renderList(); });
+
+  /** 오늘부터 두 주. 날짜를 고르면 그날의 일정과 할 일만 나온다 */
+  function dayList(days) {
+    const open = days.find((d) => d.date === day) || days[0];
+    return {
+      years: [],
+      picks: days.map((d) => ({ cls: 'day' + (d.items.length ? ' has' : ''), face: [el('small', '', d.name), d.num, el('i')], on: d === open, pick: () => { day = d.date; } })),
+      rows: open.items.length ? open.items.map((item) => {
+        const dot = el('span', item.color ? 'dot' : 'dot todo');
+        if (item.color) dot.style.background = item.color;
+        return el('div', 'row', dot, el('span', 'text', item.title), ...(item.note ? [el('span', 'more', item.note)] : []));
+      }) : [note('일정 없음')],
+    };
   }
 
   $('connect').addEventListener('submit', async (event) => {
@@ -192,8 +227,7 @@
   window.addEventListener('focus', () => fontsShown && !fontSearch.value && loadFonts()); // 글꼴을 새로 설치하고 돌아온 경우
 
   for (const [chat, tab] of Object.entries(tabs)) tab.addEventListener('click', async () => apply(await api.showChat(chat)));
-  for (const [name, tab] of Object.entries(panels)) tab.addEventListener('click', async () => apply(await api.showPanel(name)));
-  $('btnMore').addEventListener('click', () => api.openMenu());
+  $('header').addEventListener('contextmenu', (event) => { event.preventDefault(); api.openMenu(); });
   $('btnHide').addEventListener('click', () => api.hidePopup());
   // Esc 는 어디서든 대화 화면으로. 이미 대화 화면이면 글 쓰는 곳으로 초점만 돌아간다.
   window.addEventListener('keydown', async (event) => {

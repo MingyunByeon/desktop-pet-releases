@@ -44,7 +44,7 @@ app.whenReady().then(async () => {
   check('실패하면 알려 줌', boxes.at(-1)?.startsWith('업데이트를 확인하지 못했습니다'), boxes);
 
   const fan = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('고르기'));
-  await run('claudePet.petClick()'); await fan.webContents.executeJavaScript(`document.getElementById('project').click()`); await wait(300); // 대화창을 연다
+  await run('claudePet.petClick()'); await fan.webContents.executeJavaScript(`document.getElementById('claude').click()`); await wait(300); // 대화창을 연다
   const before = boxes.length;
   fake.emit('update-available', { version: '9.0.0' }); await wait(60);
   check('받는 중 표시', (await label()).label === '새 버전 9.0.0 받는 중…');
@@ -53,7 +53,7 @@ app.whenReady().then(async () => {
   check('메뉴에 바꾸기', (await label()).label === '새 버전 9.0.0으로 바꾸기');
   (await label()).click(); await wait(60);
   check('나중에를 고르면 그대로', boxes.at(-1).includes('9.0.0') && installs() === 0);
-  await run('claudePet.petClick()'); await wait(200); // 닫는다
+  await run('claudePet.petClick()'); await run('claudePet.petClick()'); await wait(200); // 단추로 접고 닫는다
   fake.emit('update-downloaded', { version: '9.0.0' });
   check('방금 닫았으면 바꾸지 않음', installs() === 0);
   idle = 9999; Date.now = () => realNow() + 31 * 60000; await wait(16000); // 자리를 비우고 30분이 지남

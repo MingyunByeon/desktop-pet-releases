@@ -67,26 +67,29 @@ function eventsOn(events, marks, date) {
     .sort((a, b) => b.allDay - a.allDay || (a.allDay ? (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) : a.start.localeCompare(b.start)));
 }
 
-function dayLabel(date, today) {
-  const n = between(today, date);
-  const d = parse(date);
-  const name = `${d.getMonth() + 1}/${d.getDate()} (${'일월화수목금토'[d.getDay()]})`;
-  return { name: n === 0 ? '오늘' : n === 1 ? '내일' : name, sub: n < 2 ? name : '' };
-}
+const weekday = (date) => '일월화수목금토'[parse(date).getDay()];
+const short = (date) => { const d = parse(date); return `${d.getMonth() + 1}/${d.getDate()}`; };
 
-/** 오늘부터 두 주의 날짜별 일정과 할 일, 그 밖의 할 일. 빈 날은 빼되 오늘은 늘 둔다. */
+/**
+ * 오늘부터 두 주의 날짜와 그날의 일정·할 일. 날짜가 지난 할 일과 날짜 없는 할 일은 오늘에 모은다.
+ * num 은 날짜 숫자(달이 바뀌는 날만 2/1), note 는 오른쪽 작은 글자, color 가 없으면 할 일이다.
+ */
 function agenda(events, todos, marks, today) {
-  const days = [];
-  for (let i = 0; i < DAYS; i++) {
-    const date = addDays(today, i);
-    const list = eventsOn(events, marks, date).map((e) => ({ title: e.title, color: e.color, time: !e.allDay && e.start.slice(0, 10) === date ? e.start.slice(11) : '' }));
-    const due = todos.filter((t) => t.due === date).map((t) => t.title);
-    if (i === 0 || list.length || due.length) days.push({ ...dayLabel(date, today), events: list, todos: due });
-  }
-  const late = todos.filter((t) => t.due && t.due < today).sort((a, b) => a.due.localeCompare(b.due)).map((t) => ({ title: t.title, note: `${between(t.due, today)}일 지남` }));
-  const later = todos.filter((t) => t.due && t.due >= addDays(today, DAYS)).sort((a, b) => a.due.localeCompare(b.due)).map((t) => ({ title: t.title, note: dayLabel(t.due, today).name }));
+  const by = (a, b) => a.due.localeCompare(b.due);
+  const late = todos.filter((t) => t.due && t.due < today).sort(by).map((t) => ({ title: t.title, note: `${between(t.due, today)}일 지남` }));
+  const later = todos.filter((t) => t.due && t.due >= addDays(today, DAYS)).sort(by).map((t) => ({ title: t.title, note: `${short(t.due)} (${weekday(t.due)})` }));
   const open = todos.filter((t) => !t.due).sort((a, b) => b.updatedAt - a.updatedAt).map((t) => ({ title: t.title, note: '' }));
-  return { days, late, rest: [...later, ...open] };
+  return Array.from({ length: DAYS }, (_, i) => {
+    const date = addDays(today, i);
+    const items = eventsOn(events, marks, date).map((e) => ({ title: e.title, color: e.color, note: e.allDay ? '종일' : e.start.slice(0, 10) === date ? e.start.slice(11) : '' }));
+    const due = todos.filter((t) => t.due === date).map((t) => ({ title: t.title, note: '' }));
+    return {
+      date,
+      num: i && date.endsWith('-01') ? short(date) : String(parse(date).getDate()),
+      name: i ? weekday(date) : '오늘',
+      items: i ? [...items, ...due] : [...items, ...late, ...due, ...later, ...open],
+    };
+  });
 }
 
 module.exports = { DAYS, toDate, addDays, shelf, pick, toEvent, agenda };

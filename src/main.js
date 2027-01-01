@@ -6,8 +6,8 @@
  * 구성
  *  - petWindow   : 누르기·끌기·우클릭을 받는 보이지 않는 창 (140x140, 항상 위)
  *  - stageWindow : 펫을 그리는 창. 백덤블링이 잘리지 않게 더 크고, 마우스는 모두 통과시켜 둘레를 가리지 않는다.
- *  - fanWindow   : 펫을 누르면 둘레로 펼쳐지는 단추들 (일정 · 시트 · Claude 의 프로젝트/듀엣)
- *  - popupWindow : 캐릭터 옆에 뜨는 프레임리스 팝업 (헤더 + 아래 영역에 Claude 웹 뷰)
+ *  - fanWindow   : 펫을 누르면 둘레로 펼쳐지는 단추들 (일정 · 시트 · Claude). 갈래를 오가는 길은 이것 하나뿐이다.
+ *  - popupWindow : 고른 것 하나만 담는 프레임리스 창 (이름과 고르는 줄 + 아래에 목록이나 Claude 웹 뷰)
  *  - panes       : WebContentsView (partition: 'persist:claude') 둘. 프로젝트 대화와 듀엣을 따로 두어 오가도 그대로 남는다.
  *                  사용자가 내장 뷰의 실제 Claude 입력창에 입력하므로, 그 대화는 Claude 계정의 해당 프로젝트에
  *                  그대로 저장된다. 겉모습은 lib/themes.js 의 CSS 만 덧입힌다. (쿠키 스크래핑 / 비공식 API 호출 없음 — 실제 웹 세션만 사용)
@@ -38,7 +38,7 @@ const fs = require('fs');
 const { projectIdFromUrl } = require('./lib/projects');
 const { createSocrates } = require('./lib/socrates');
 const { createUpdater } = require('./lib/updater');
-const { fanLayout, SIZE: FAN_SIZE } = require('./lib/fan');
+const { fanLayout, fanSize } = require('./lib/fan');
 const { watchAnswers } = require('./lib/answers');
 const { MOTIONS } = require('./lib/motions');
 const { FONT_SCALES, cleanFont, fontCss, DEFAULT_THEME, isTheme, themeCss, themePage, themeMenu } = require('./lib/themes');
@@ -55,8 +55,9 @@ const DUET_URL = 'https://claude.ai/messages';
 // 프로젝트는 클로드의 새 대화 화면에서 연다. 어느 프로젝트에 넣을지는 클로드 화면에서 고른다.
 const HOME = { project: CLAUDE_NEW_URL, duet: DUET_URL };
 const CHATS = Object.keys(HOME);
-// 펫을 누르면 펼쳐지는 것. 왼쪽부터 놓인다. 일정과 시트는 대화창 자리에 목록으로 뜬다.
-const FAN_ITEMS = [{ id: 'schedule' }, { id: 'sheets' }, { id: 'claude', children: CHATS.map((id) => ({ id })) }];
+// 펫을 누르면 펼쳐지는 것. 왼쪽부터 놓인다. 더하려면 여기와 fan.html 에 한 줄씩 더한다.
+const FAN_ITEMS = [{ id: 'schedule' }, { id: 'sheets' }, { id: 'claude' }];
+const FAN_SIZE = fanSize(FAN_ITEMS.length);
 const PANELS = ['schedule', 'sheets'];
 const FAN_CLOSE_MS = 150; // fan.css 의 닫히는 시간보다 조금 길게
 const PRELOAD_MS = 1500; // 켠 뒤 이만큼 지나면 대화 화면을 미리 불러 둔다
@@ -82,12 +83,13 @@ const LEVELS = [
   { id: 'normal', label: '보통' },
   { id: 'calm', label: '조용히' },
 ];
-const HEADER_HEIGHT = 36; // popup.css 의 --header-height 와 같아야 함
+const HEADER_HEIGHT = 96; // popup.css 의 --chat-header 와 같아야 함
 const POPUP_DEFAULT_WIDTH = 480;
 const POPUP_DEFAULT_HEIGHT = 680;
 const POPUP_MIN_WIDTH = 360;
 const POPUP_MIN_HEIGHT = 420;
 const POPUP_GAP = 10;
+const PANEL_SIZE = { width: 360, height: 420 }; // 시트와 일정은 작은 창으로 뜬다
 
 const HOTKEY = 'CommandOrControl+Shift+Space';
 const HOTKEY_LABEL = 'Ctrl+Shift+Space';
@@ -154,7 +156,8 @@ function defaultConfig() {
     level: 'normal', // 움직임: lively | normal | calm
     characterImage: null, // userData/character/ 안의 파일 이름
     petPosition: null, // { x, y }
-    popupSize: { width: POPUP_DEFAULT_WIDTH, height: POPUP_DEFAULT_HEIGHT },
+    popupSize: { width: POPUP_DEFAULT_WIDTH, height: POPUP_DEFAULT_HEIGHT }, // 대화와 글꼴 화면
+    panelSize: { ...PANEL_SIZE }, // 시트와 일정
     updateTries: {}, // { version, count } 자동으로 바꿔 본 횟수
   };
 }
@@ -176,10 +179,12 @@ function normalizeConfig(raw) {
   if (raw.petPosition && Number.isFinite(raw.petPosition.x) && Number.isFinite(raw.petPosition.y)) {
     base.petPosition = { x: Math.round(raw.petPosition.x), y: Math.round(raw.petPosition.y) };
   }
-  if (raw.popupSize && Number.isFinite(raw.popupSize.width) && Number.isFinite(raw.popupSize.height)) {
-    base.popupSize = {
-      width: Math.max(POPUP_MIN_WIDTH, Math.round(raw.popupSize.width)),
-      height: Math.max(POPUP_MIN_HEIGHT, Math.round(raw.popupSize.height)),
+  for (const key of ['popupSize', 'panelSize']) {
+    const size = raw[key];
+    if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height)) continue;
+    base[key] = {
+      width: Math.max(POPUP_MIN_WIDTH, Math.round(size.width)),
+      height: Math.max(POPUP_MIN_HEIGHT, Math.round(size.height)),
     };
   }
   if (raw.updateTries && typeof raw.updateTries.version === 'string' && Number.isInteger(raw.updateTries.count)) {
@@ -563,7 +568,7 @@ function hideFan() {
 
 function pickFromFan(id) {
   closeFan();
-  if (CHATS.includes(id)) showChat(id);
+  if (id === 'claude') showChat(config.lastChat); // 마지막에 보던 쪽
   else if (PANELS.includes(id)) showPanel(id);
 }
 
@@ -628,31 +633,35 @@ function createPopupWindow() {
   });
 }
 
+let sizeKey = 'popupSize'; // 지금 창이 따르는 크기: popupSize | panelSize
 function savePopupSize() {
   if (!popupWindow || popupWindow.isDestroyed()) return;
   const [width, height] = popupWindow.getSize();
   // 화면 배율 때문에 생기는 1~2px 차이는 저장하지 않는다 (열 때마다 조금씩 커지는 것을 막음).
-  const old = config.popupSize;
+  const old = config[sizeKey];
   if (old && Math.abs(old.width - width) <= 2 && Math.abs(old.height - height) <= 2) return;
-  config.popupSize = { width, height };
+  config[sizeKey] = { width, height };
   saveConfig();
 }
 
-/** 캐릭터 옆에 붙이고, 화면(작업 영역) 밖으로 나가지 않게 보정 */
+/** 캐릭터 옆에 붙이고(작은 창은 자리가 있으면 머리 위에), 화면(작업 영역) 밖으로 나가지 않게 보정 */
 function positionPopup() {
   if (!popupWindow || popupWindow.isDestroyed()) return;
   const petBounds = getPetBounds();
   const wa = screen.getDisplayMatching(petBounds).workArea;
 
-  const w = Math.min(config.popupSize.width, wa.width);
-  const h = Math.min(config.popupSize.height, wa.height);
+  clearTimeout(popupSizeTimer);
+  sizeKey = PANELS.includes(panel) ? 'panelSize' : 'popupSize';
+  const w = Math.min(config[sizeKey].width, wa.width);
+  const h = Math.min(config[sizeKey].height, wa.height);
+  const above = sizeKey === 'panelSize' && petBounds.y - h - POPUP_GAP >= wa.y + 4;
 
   const petCenterX = petBounds.x + petBounds.width / 2;
   const placeRight = petCenterX <= wa.x + wa.width / 2;
-  let x = placeRight ? petBounds.x + petBounds.width + POPUP_GAP : petBounds.x - w - POPUP_GAP;
+  let x = above ? petCenterX - w / 2 : placeRight ? petBounds.x + petBounds.width + POPUP_GAP : petBounds.x - w - POPUP_GAP;
   x = Math.min(Math.max(x, wa.x + 4), wa.x + wa.width - w - 4);
 
-  let y = Math.round(petBounds.y + petBounds.height / 2 - h / 2);
+  let y = above ? petBounds.y - h - POPUP_GAP : Math.round(petBounds.y + petBounds.height / 2 - h / 2);
   y = Math.min(Math.max(y, wa.y + 4), wa.y + wa.height - h - 4);
 
   popupWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: w, height: h });
@@ -1001,7 +1010,15 @@ function setChat(chat) {
   saveConfig();
 }
 
-/** 프로젝트나 듀엣을 골라서 연다 (펼친 단추, 대화창 위쪽 줄) */
+/** 시트·일정과 대화는 창 크기가 다르므로, 열린 채 바뀌면 그 자리에 맞게 다시 놓는다 */
+function fitPopup() {
+  if (isPopupVisible() && sizeKey !== (PANELS.includes(panel) ? 'panelSize' : 'popupSize')) {
+    savePopupSize();
+    positionPopup();
+  }
+}
+
+/** 프로젝트나 듀엣을 골라서 연다 (대화창의 고르는 줄, 메뉴) */
 function showChat(chat) {
   setChat(chat);
   panel = '';
@@ -1012,6 +1029,7 @@ function showChat(chat) {
     if (url && !isDuetUrl(url) && !isLoginUrl(url) && !pane.loading) loadUrlSafe(pane.view, DUET_URL);
   }
   if (!isPopupVisible()) return showPopup();
+  fitPopup();
   ensureViewLoaded();
   syncViewAttachment();
   focusView();
@@ -1101,6 +1119,7 @@ function showPanel(name) {
     tellPet({ type: 'react', id: name === 'sheets' ? 'browse' : 'glance' });
   }
   if (!isPopupVisible()) return showPopup();
+  fitPopup();
   if (!panel) ensureViewLoaded();
   syncViewAttachment();
   if (panel) focusPanel();
@@ -1276,7 +1295,7 @@ function setCharacter(id) {
 // 메뉴 · 트레이 · 단축키
 // ---------------------------------------------------------------------------
 
-/** 펫·트레이·헤더의 ⋯ 가 함께 쓰는 메뉴 */
+/** 펫·트레이·창 위쪽을 오른쪽 클릭하면 나오는 메뉴. 설정은 모두 여기 모은다 */
 function buildMenuTemplate() {
   const page = isPopupVisible()
     ? [
@@ -1555,9 +1574,7 @@ function registerIpc() {
 
   // --- 팝업 ---
   ipcMain.handle('menu:open', () => {
-    // ⋯ 단추 바로 아래에 펼친다 (단추 자리: popup.css 의 오른쪽 여백 8 + 단추 30 + 틈 2 + 단추 30)
-    const [width] = popupWindow.getContentSize();
-    Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: popupWindow, x: width - 70, y: HEADER_HEIGHT - 4 });
+    Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: popupWindow });
   });
 
   ipcMain.handle('popup:hide', () => {
@@ -1571,9 +1588,11 @@ function registerIpc() {
   // --- 캐릭터 창 이벤트 ---
   ipcMain.on('pet:click', () => {
     tellPet({ type: 'click' });
-    if (isPopupVisible()) hidePopup();
-    else if (fanOpen || fanAtPress) closeFan();
-    else openFan();
+    if (!isPopupVisible() && (fanOpen || fanAtPress)) closeFan();
+    else {
+      hidePopup(); // 열려 있던 창은 단추로 접힌다
+      openFan();
+    }
     fanAtPress = false;
   });
   ipcMain.on('pet:stroke', () => tellPet({ type: 'stroke' }));

@@ -79,9 +79,9 @@ function fontCss(theme, font, scale) {
 const THEMES = {
   white: {
     label: '하양',
-    page: '#ffffff', pageHsl: '0 0% 100%', side: '#f7f8fa', sideHsl: '220 23% 97%',
-    user: '#e8f3ff', userText: '#1f2a37', userRadius: '18px 18px 4px 18px',
-    composer: '#f4f6f8', composerRadius: 20,
+    page: '#ffffff', pageHsl: '0 0% 100%', side: '#faf8f5', sideHsl: '36 33% 97%',
+    user: '#f5f1ec', userText: '#3a302a', userRadius: '12px',
+    composer: '#faf8f5', composerRadius: 12,
   },
   talk: {
     label: '메신저',
