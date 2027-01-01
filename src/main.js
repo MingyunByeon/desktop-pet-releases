@@ -92,6 +92,7 @@ const POPUP_MIN_WIDTH = 360;
 const POPUP_MIN_HEIGHT = 420;
 const POPUP_GAP = 10;
 const PANEL_SIZE = { width: 360, height: 420 }; // 시트와 일정은 작은 창으로 뜬다
+const SCHEDULE_HEIGHT = 512; // 일정은 마감과 적는 칸이 있어 조금 더 길다
 
 const BUBBLE = { width: 292, edge: 16, pad: 6, row: 48, max: 3 }; // bubble.css 와 같아야 함
 const ALERT_TICK = 15 * 1000;
@@ -168,7 +169,8 @@ function defaultConfig() {
     characterImage: null, // userData/character/ 안의 파일 이름
     petPosition: null, // { x, y }
     popupSize: { width: POPUP_DEFAULT_WIDTH, height: POPUP_DEFAULT_HEIGHT }, // 대화와 글꼴 화면
-    panelSize: { ...PANEL_SIZE }, // 시트와 일정
+    panelSize: { ...PANEL_SIZE }, // 시트
+    scheduleSize: { ...PANEL_SIZE, height: SCHEDULE_HEIGHT }, // 일정
     updateTries: {}, // { version, count } 자동으로 바꿔 본 횟수
   };
 }
@@ -191,7 +193,7 @@ function normalizeConfig(raw) {
   if (raw.petPosition && Number.isFinite(raw.petPosition.x) && Number.isFinite(raw.petPosition.y)) {
     base.petPosition = { x: Math.round(raw.petPosition.x), y: Math.round(raw.petPosition.y) };
   }
-  for (const key of ['popupSize', 'panelSize']) {
+  for (const key of ['popupSize', 'panelSize', 'scheduleSize']) {
     const size = raw[key];
     if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height)) continue;
     base[key] = {
@@ -199,6 +201,8 @@ function normalizeConfig(raw) {
       height: Math.max(POPUP_MIN_HEIGHT, Math.round(size.height)),
     };
   }
+  // 1.10.0까지는 시트와 일정이 크기를 함께 썼다. 늘려 둔 크기는 이어받는다
+  if (!raw.scheduleSize) base.scheduleSize = { width: base.panelSize.width, height: Math.max(base.panelSize.height, SCHEDULE_HEIGHT) };
   if (raw.updateTries && typeof raw.updateTries.version === 'string' && Number.isInteger(raw.updateTries.count)) {
     base.updateTries = { version: raw.updateTries.version, count: raw.updateTries.count };
   }
@@ -737,7 +741,8 @@ function createPopupWindow() {
   });
 }
 
-let sizeKey = 'popupSize'; // 지금 창이 따르는 크기: popupSize | panelSize
+const sizeKeyNow = () => (panel === 'schedule' ? 'scheduleSize' : PANELS.includes(panel) ? 'panelSize' : 'popupSize');
+let sizeKey = 'popupSize'; // 지금 창이 따르는 크기
 function savePopupSize() {
   if (!popupWindow || popupWindow.isDestroyed()) return;
   const [width, height] = popupWindow.getSize();
@@ -755,10 +760,10 @@ function positionPopup() {
   const wa = screen.getDisplayMatching(petBounds).workArea;
 
   clearTimeout(popupSizeTimer);
-  sizeKey = PANELS.includes(panel) ? 'panelSize' : 'popupSize';
+  sizeKey = sizeKeyNow();
   const w = Math.min(config[sizeKey].width, wa.width);
   const h = Math.min(config[sizeKey].height, wa.height);
-  const above = sizeKey === 'panelSize' && petBounds.y - h - POPUP_GAP >= wa.y + 4;
+  const above = sizeKey !== 'popupSize' && petBounds.y - h - POPUP_GAP >= wa.y + 4;
 
   const petCenterX = petBounds.x + petBounds.width / 2;
   const placeRight = petCenterX <= wa.x + wa.width / 2;
@@ -1116,7 +1121,7 @@ function setChat(chat) {
 
 /** 시트·일정과 대화는 창 크기가 다르므로, 열린 채 바뀌면 그 자리에 맞게 다시 놓는다 */
 function fitPopup() {
-  if (isPopupVisible() && sizeKey !== (PANELS.includes(panel) ? 'panelSize' : 'popupSize')) {
+  if (isPopupVisible() && sizeKey !== sizeKeyNow()) {
     savePopupSize();
     positionPopup();
   }

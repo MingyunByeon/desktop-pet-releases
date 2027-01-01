@@ -376,8 +376,12 @@ app.whenReady().then(async () => {
   check('목록에서 Esc 로 대화 화면', !!view() && (await hidden('listPanel')) && view().webContents.isFocused() && full() && near(pop.getBounds().width, 480) && near(pop.getBounds().height, 680), pop.getBounds());
   await press(); await wait(300); check('열린 창에서 펫을 누르면 단추로 접힘', fan.isVisible() && !pop.isVisible());
   await choose('schedule'); await wait(300); check('다시 열면 오늘부터', (await picks2())[0].startsWith('*') && near(pop.getBounds().width, 360), await picks2());
-  pop.setBounds({ ...pop.getBounds(), width: 400, height: 500 }); await wait(600); await press(); await choose('sheets'); await wait(300);
-  check('작은 창의 크기를 따로 기억하고 고른 폴더도 기억', near(pop.getBounds().width, 400) && near(pop.getBounds().height, 500) && near(readConfig().popupSize.width, 480) && (await picks2()).join('|') === '개인|*학교 업무' && pop.webContents.isFocused(), [pop.getBounds(), readConfig()]);
+check('일정 창은 조금 더 길게', near(pop.getBounds().height, 512), pop.getBounds());
+  pop.setBounds({ ...pop.getBounds(), width: 400, height: 600 }); await wait(600); await press(); await choose('sheets'); await wait(300);
+  check('고른 폴더를 기억하고 시트 창의 크기는 그대로', near(pop.getBounds().width, 360) && near(pop.getBounds().height, 420) && (await picks2()).join('|') === '개인|*학교 업무' && pop.webContents.isFocused(), pop.getBounds());
+  await press(); await choose('schedule'); await wait(300);
+  check('일정 창의 크기를 따로 기억', near(pop.getBounds().width, 400) && near(pop.getBounds().height, 600) && near(readConfig().popupSize.width, 480) && near(readConfig().scheduleSize.height, 600), [pop.getBounds(), readConfig()]);
+  await press(); await choose('sheets'); await wait(300);
   await pickList(0);
   const raw = fs.readFileSync(path.join(dir, 'socrates.bin')); const plain = safeStorage.decryptString(raw);
   check('연결 값은 잠가 두고 학생 자료는 남기지 않음', plain.includes('sealed-token') && !raw.toString('latin1').includes('sealed-token') && !plain.includes('가상하나') && !fs.readFileSync(path.join(dir, 'config.json'), 'utf8').includes('soc.example'));
