@@ -53,13 +53,17 @@ app.whenReady().then(async () => {
   await wait(1500);
   const pet = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('캐릭터'));
   const stage = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('무대'));
-  const pop = BrowserWindow.getAllWindows().find((w) => w !== pet && w !== stage);
+  const fan = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('고르기'));
+  const pop = BrowserWindow.getAllWindows().find((w) => ![pet, stage, fan].includes(w));
   const run = (w, code) => w.webContents.executeJavaScript(code, true);
   const click = (id) => run(pop, `document.getElementById('${id}').click()`);
   const hidden = (id) => run(pop, `document.getElementById('${id}').classList.contains('hidden')`);
   const view = () => pop.contentView.children.find((c) => c.webContents && c.webContents !== pop.webContents);
   const style = (sel, prop) => view().webContents.executeJavaScript(`getComputedStyle(document.querySelector(${JSON.stringify(sel)}))[${JSON.stringify(prop)}]`);
-  const toggle = () => run(pet, 'claudePet.petClick()');
+  const press = () => run(pet, 'claudePet.petClick()');
+  const choose = (id) => run(fan, `document.getElementById('${id}').click()`);
+  // 대화창 여닫기: 열 때는 펫을 누르고 프로젝트를 고른다
+  const toggle = async () => { const open = pop.isVisible(); await press(); if (!open) await choose('project'); };
 
   // 펫 그림과 움직임
   const near = (a, b) => Math.abs(a - b) <= 2; // 배율 125% 에서는 1~2px 어긋나게 읽힌다
@@ -201,7 +205,7 @@ app.whenReady().then(async () => {
 
   // 로그인 창·바깥 주소
   const vjs = (c) => view().webContents.executeJavaScript(c, true);
-  const child = () => BrowserWindow.getAllWindows().find((w) => ![pet, pop, stage].includes(w));
+  const child = () => BrowserWindow.getAllWindows().find((w) => ![pet, pop, stage, fan].includes(w));
   const toast = () => run(pop, `document.getElementById('toast').classList.contains('hidden') ? '' : document.getElementById('toast').textContent`);
   await vjs(`window.open('https://accounts.google.com/x','_blank','width=400,height=500');1`); await wait(300);
   check('구글 로그인은 열지 않고 이메일로 안내', !child() && (await toast()).includes('이메일로 로그인') && !external.some((u) => u.includes('google')), external);
@@ -223,6 +227,88 @@ app.whenReady().then(async () => {
   online = true; await run(pop, 'claudePet.hidePopup()'); await toggle(); await wait(700);
   check('다시 누르면 새로 불러옴', view().webContents.getURL().endsWith(B) && (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)', view().webContents.getURL());
 
+  // 펼쳐지는 단추
+  await run(pop, 'claudePet.hidePopup()'); await wait(200);
+  const fanState = () => run(fan, `(() => { const f = document.getElementById('fan'); return { open: f.className, shown: [...f.children].filter((e) => getComputedStyle(e).opacity > 0.9).map((e) => e.id).join() }; })()`);
+  const center = (id) => run(fan, `(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  await press(); await wait(450);
+  check('펫을 누르면 세 갈래로 펼쳐짐', fan.isVisible() && !pop.isVisible() && (await fanState()).shown === 'schedule,sheets,claude', await fanState());
+  check('펼친 동안 펫은 얌전히', (await petState()).chatOpen);
+  const spots = await Promise.all(['schedule', 'sheets', 'claude'].map(center));
+  check('왼쪽부터 일정, 시트, Claude', spots[0].x < spots[1].x && spots[1].x < spots[2].x && spots[1].y < spots[0].y, spots);
+  const mouse = async (id, ...types) => { const c = await center(id); for (const type of types) fan.webContents.sendInputEvent({ type, ...c, button: 'left', clickCount: 1 }); };
+  await mouse('claude', 'mouseMove'); await wait(400);
+  check('Claude 에 마우스를 올리면 프로젝트와 듀엣', (await fanState()).shown === 'schedule,sheets,claude,project,duet', await fanState());
+  await mouse('sheets', 'mouseMove'); await wait(300);
+  check('다른 단추로 가면 접힘', (await fanState()).shown === 'schedule,sheets,claude', await fanState());
+  await press(); await wait(300);
+  check('펫을 다시 누르면 접힘', !fan.isVisible() && !pop.isVisible());
+  await press(); await wait(300); await run(pet, 'claudePet.petDragStart()'); fan.emit('blur'); await wait(300); await press(); await wait(250);
+  check('누르는 순간 초점을 잃어도 다시 펼쳐지지 않음', !fan.isVisible());
+  await press(); await wait(300); fan.emit('blur'); await wait(250);
+  check('바깥을 누르면 접힘', !fan.isVisible());
+  await wait(100); await press(); await wait(100); fan.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); await wait(300);
+  check('Esc 로 접힘', !fan.isVisible());
+  await press(); await wait(300); await run(pet, 'claudePet.petDragStart()'); await run(pet, 'claudePet.petDragStep(9,0)'); await wait(50);
+  check('끌면 바로 접힘', !fan.isVisible()); await run(pet, 'claudePet.petDragStep(-9,0);claudePet.petDrop()');
+  for (let i = 0; i < 9; i++) await press();
+  await wait(400); check('마구 눌러도 마지막 상태가 맞음', fan.isVisible() && (await fanState()).open.includes('open'));
+  await choose('sheets'); await wait(300);
+  check('시트는 브라우저로 열고 접힘', external.at(-1) === 'https://docs.google.com/spreadsheets/' && !fan.isVisible() && !pop.isVisible());
+  await press(); await wait(100); await choose('schedule'); await wait(300);
+  check('일정도 브라우저로', external.at(-1) === 'https://calendar.google.com/' && !fan.isVisible());
+  await run(pet, 'claudePet.petContextMenu()'); item(lastMenu, '움직임', '낮잠 자기').click(); await wait(3200); await press(); await wait(400);
+  check('자는 중에 눌러도 깨면서 펼쳐짐', fan.isVisible() && (await petState()).motion !== 'nap'); await press(); await wait(300);
+
+  // 듀엣
+  const DUET = 'https://claude.ai/messages';
+  const typed = (v, t) => v.webContents.executeJavaScript(t ? `document.querySelector('[data-testid=chat-input]').textContent=${JSON.stringify(t)}` : `document.querySelector('[data-testid=chat-input]').textContent`);
+  await toggle(); await wait(200);
+  const projectView = view(); const projectUrlNow = projectView.webContents.getURL(); await typed(projectView, '프로젝트 쓰던 글');
+  check('듀엣은 처음 고를 때까지 불러오지 않음', !loads.includes(DUET));
+  await click('tabDuet'); await wait(600);
+  const duetView = view();
+  check('위쪽 줄에서 듀엣으로', duetView !== projectView && duetView.webContents.getURL() === DUET && readConfig().lastChat === 'duet', duetView.webContents.getURL());
+  check('같은 로그인을 씀', duetView.webContents.session === projectView.webContents.session);
+  check('듀엣에서는 아래쪽 줄이 없고 끝까지 참', (await hidden('footer')) && Math.abs(duetView.getBounds().y + duetView.getBounds().height - pop.getContentSize()[1]) <= 1, duetView.getBounds());
+  check('듀엣에도 디자인 적용', (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)');
+  await click('btnMore'); await wait(50); check('듀엣에서는 앱에서 열기를 감춤', !item(lastMenu, '클로드 앱에서 열기').visible);
+  await typed(duetView, '듀엣 쓰던 글');
+  await click('tabProject'); await wait(200);
+  check('프로젝트로 돌아와도 대화와 쓰던 글 유지', view() === projectView && projectView.webContents.getURL() === projectUrlNow && (await typed(projectView)) === '프로젝트 쓰던 글' && !(await hidden('footer')));
+  await press(); await wait(200); check('대화창이 열려 있을 때 펫을 누르면 닫힘', !pop.isVisible() && !fan.isVisible());
+  await press(); await choose('duet'); await wait(300);
+  check('펼친 단추에서 듀엣, 쓰던 글 유지', pop.isVisible() && view() === duetView && (await typed(duetView)) === '듀엣 쓰던 글' && loads.filter((u) => u === DUET).length === 1, loads.slice(-4));
+  await duetView.webContents.loadURL('https://claude.ai/login?x=1'); await click('tabDuet'); await wait(200);
+  check('로그인하는 중에는 그대로', duetView.webContents.getURL().includes('/login'));
+  await duetView.webContents.loadURL('https://claude.ai/new').catch(() => {}); await wait(500);
+  check('로그인을 마치면 듀엣으로', duetView.webContents.getURL() === DUET, duetView.webContents.getURL());
+  await duetView.webContents.loadURL(CHAT); await wait(300); check('듀엣에서 연 다른 화면은 그대로 보임', duetView.webContents.getURL() === CHAT);
+  await click('tabDuet'); await wait(400); check('듀엣을 다시 누르면 듀엣으로', duetView.webContents.getURL() === DUET);
+  await click('btnMore'); await wait(50); item(lastMenu, '프로젝트 관리').click(); await wait(200);
+  check('프로젝트 관리는 프로젝트 쪽에서', readConfig().lastChat === 'project' && !(await hidden('drawer')) && !view());
+  await click('tabDuet'); await wait(200); check('관리 화면에서 바로 듀엣으로', view() === duetView && (await hidden('drawer')));
+  online = false; duetView.webContents.reload(); await wait(500); check('듀엣이 안 열리면 알림', !(await hidden('toast'))); online = true;
+  await click('tabProject'); await click('tabDuet'); await wait(500); check('다시 고르면 새로 불러옴', duetView.webContents.getURL() === DUET && (await hidden('toast')));
+  await click('tabProject'); await wait(200);
+
+  // 펼칠 자리: 화면 어디에 두어도 모두 화면 안에 겹치지 않게
+  {
+    const { fanLayout } = require('../src/lib/fan.js');
+    const items = [{ id: 'a' }, { id: 'b' }, { id: 'c', children: [{ id: 'd' }, { id: 'e' }] }];
+    const bad = [];
+    for (const area of [{ x: 0, y: 0, width: 1536, height: 816 }, { x: -1920, y: 40, width: 1920, height: 1040 }]) {
+      for (let x = area.x - 110; x <= area.x + area.width - 30; x += 23) for (let y = area.y - 110; y <= area.y + area.height - 30; y += 23) {
+        const { bounds, spots: at } = fanLayout({ x, y, width: 140, height: 140 }, area, items);
+        const cx = bounds.x + bounds.width / 2, cy = bounds.y + bounds.height / 2;
+        const inside = at.every((p) => cx + p.x - p.r >= area.x && cx + p.x + p.r <= area.x + area.width && cy + p.y - p.r >= area.y && cy + p.y + p.r <= area.y + area.height);
+        const apart = at.every((p, i) => at.every((q, j) => j <= i || Math.hypot(p.x - q.x, p.y - q.y) >= p.r + q.r + 4)) && at.every((p) => Math.hypot(p.x, p.y) > 100);
+        if (!inside || !apart) bad.push([x, y, inside, apart]);
+      }
+    }
+    check('화면 어디서나 단추가 화면 안에서 겹치지 않음', !bad.length, [bad.length, bad.slice(0, 5)]);
+  }
+
   // 펫 끌기
   await run(pet, 'claudePet.petDragStart()');
   const p0 = pet.getBounds();
@@ -234,6 +320,17 @@ app.whenReady().then(async () => {
 
   if (process.env.SHOTS) {
     fs.mkdirSync(process.env.SHOTS, { recursive: true });
+    for (const [n, x, y] of [['mid', 500, 300], ['corner', 10000, 10000]]) {
+      const wa = require('electron').screen.getPrimaryDisplay().workArea;
+      if (pop.isVisible()) await press();
+      pet.setBounds({ x: Math.min(x, wa.width - 164), y: Math.min(y, wa.height - 188), width: 140, height: 140 }); await wait(200);
+      await press(); await wait(300); await choose('claude'); await wait(700);
+      fs.writeFileSync(path.join(process.env.SHOTS, `fan-${n}.png`), (await fan.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(process.env.SHOTS, `fan-${n}-stage.png`), (await stage.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(process.env.SHOTS, `fan-${n}.json`), JSON.stringify({ fan: fan.getBounds(), stage: stage.getBounds(), wa }));
+      await press(); await wait(300);
+    }
+    await toggle(); await wait(300);
     const names = { white: '하양', talk: '메신저', mint: '민트', none: '클로드 원래 화면' };
     await run(pop, `claudePet.updateProject({id:'${A}',name:'예시 프로젝트',urlOrId:'${A}'}).then(()=>claudePet.selectProject('${A}'))`); await wait(800);
     pop.setPosition(60, 60);

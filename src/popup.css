@@ -26,7 +26,7 @@ input { -webkit-user-select: text; user-select: text; }
 
 .header {
   position: relative; height: var(--header-height);
-  display: flex; align-items: center; gap: 2px; padding: 0 8px 0 12px;
+  display: flex; align-items: center; gap: 2px; padding: 0 8px;
   background: var(--bar); border-bottom: 1px solid var(--line);
   app-region: drag;
 }

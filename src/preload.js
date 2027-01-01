@@ -17,6 +17,14 @@ const api = {
   removeProject: (id) => ipcRenderer.invoke('projects:remove', { id }),
   selectProject: (id) => ipcRenderer.invoke('projects:select', { id }),
 
+  // ---- 프로젝트 / 듀엣 ----
+  showChat: (chat) => ipcRenderer.invoke('chat:show', chat),
+
+  // ---- 펫을 누르면 펼쳐지는 단추(fan.html) ----
+  fanPick: (id) => ipcRenderer.send('fan:pick', id),
+  fanClose: () => ipcRenderer.send('fan:close'),
+  onFan: (callback) => ipcRenderer.on('fan:event', (_event, message) => callback(message)),
+
   // ---- 드로어 ----
   openDrawer: () => ipcRenderer.invoke('drawer:open'),
   closeDrawer: () => ipcRenderer.invoke('drawer:close'),

@@ -6,8 +6,9 @@
  * 구성
  *  - petWindow   : 누르기·끌기·우클릭을 받는 보이지 않는 창 (140x140, 항상 위)
  *  - stageWindow : 펫을 그리는 창. 백덤블링이 잘리지 않게 더 크고, 마우스는 모두 통과시켜 둘레를 가리지 않는다.
+ *  - fanWindow   : 펫을 누르면 둘레로 펼쳐지는 단추들 (일정 · 시트 · Claude 의 프로젝트/듀엣)
  *  - popupWindow : 캐릭터 옆에 뜨는 프레임리스 팝업 (헤더 + 아래 영역에 Claude 웹 뷰)
- *  - view        : WebContentsView (partition: 'persist:claude') 로 claude.ai 프로젝트를 그대로 표시.
+ *  - panes       : WebContentsView (partition: 'persist:claude') 둘. 프로젝트 대화와 듀엣을 따로 두어 오가도 그대로 남는다.
  *                  사용자가 내장 뷰의 실제 Claude 입력창에 입력하므로, 그 대화는 Claude 계정의 해당 프로젝트에
  *                  그대로 저장된다. 겉모습은 lib/themes.js 의 CSS 만 덧입힌다. (쿠키 스크래핑 / 비공식 API 호출 없음 — 실제 웹 세션만 사용)
  */
@@ -40,6 +41,7 @@ const {
   isSameProjectUrl,
 } = require('./lib/projects');
 const { createUpdater } = require('./lib/updater');
+const { fanLayout, SIZE: FAN_SIZE } = require('./lib/fan');
 const { MOTIONS } = require('./lib/motions');
 const { FONT_SCALES, cleanFont, fontCss, DEFAULT_THEME, isTheme, themeCss, themePage, themeMenu } = require('./lib/themes');
 
@@ -51,6 +53,16 @@ const APP_ID = 'com.byunmingyun.claudepet';
 const CLAUDE_PARTITION = 'persist:claude';
 const CLAUDE_PROJECTS_URL = 'https://claude.ai/projects';
 const CLAUDE_NEW_URL = 'https://claude.ai/new';
+const DUET_URL = 'https://claude.ai/messages';
+const CHATS = ['project', 'duet'];
+// 펫을 누르면 펼쳐지는 것. 왼쪽부터 놓인다. url 이 있으면 기본 브라우저로 연다.
+// 다음 단계: 시트 목록과 일정은 소크와 이어 붙이면 펫 안에서 보여 준다.
+const FAN_ITEMS = [
+  { id: 'schedule', url: 'https://calendar.google.com/' },
+  { id: 'sheets', url: 'https://docs.google.com/spreadsheets/' },
+  { id: 'claude', children: CHATS.map((id) => ({ id })) },
+];
+const FAN_CLOSE_MS = 150; // fan.css 의 닫히는 시간보다 조금 길게
 const PRELOAD_MS = 1500; // 켠 뒤 이만큼 지나면 대화 화면을 미리 불러 둔다
 const DESKTOP_DEEPLINK_PREFIX = 'claude://claude.ai/project/';
 
@@ -101,10 +113,14 @@ let petWindow = null;
 let stageWindow = null;
 /** @type {BrowserWindow | null} */
 let popupWindow = null;
-/** @type {WebContentsView | null} */
-let view = null;
-let viewAttached = false;
-let viewFailed = false; // 마지막으로 불러오기에 실패했는지
+/** @type {BrowserWindow | null} */
+let fanWindow = null;
+let fanOpen = false;
+let fanClosedAt = 0;
+let fanTimer = null;
+let fanAtPress = false; // 펫을 누르기 시작할 때 펼쳐져 있었는지 (누르는 순간 초점을 잃어 먼저 닫힌다)
+/** 내장 클로드 화면. { view, attached, failed(마지막으로 불러오기에 실패), loading, cssKey(넣은 디자인), login } */
+const panes = { project: null, duet: null };
 let viewProjectId = null; // 내장 뷰에 마지막으로 연 프로젝트 (대화 주소 /chat/… 에는 프로젝트 ID 가 없어 따로 기억)
 
 /** @type {Tray | null} */
@@ -116,8 +132,6 @@ let popupUsedAt = 0; // 대화창을 마지막으로 열거나 닫은 때. 0 이
 let isQuitting = false;
 let drawerOpen = false;
 let drawerMode = 'projects'; // 'projects' | 'fonts'
-let loading = false;
-let themeCssKey = null; // insertCSS 가 돌려준 값. 디자인을 바꿀 때 앞의 것을 뺀다.
 
 let dragAt = null; // 끄는 동안의 펫 자리. 창에서 되읽지 않아야 배율 125%·150% 에서 어긋나지 않는다
 let popupSizeTimer = null;
@@ -134,6 +148,7 @@ function defaultConfig() {
     version: 1,
     projects: [],
     lastSelectedProjectId: null,
+    lastChat: 'project', // 마지막으로 본 대화: project | duet
     alwaysOnTop: true,
     theme: DEFAULT_THEME,
     font: '', // 비어 있으면 기본 글꼴
@@ -170,6 +185,7 @@ function normalizeConfig(raw) {
   } else if (base.projects.length > 0 && !raw.lastSelectedProjectId) {
     base.lastSelectedProjectId = null; // 사용자가 아직 고르지 않은 상태 유지
   }
+  if (CHATS.includes(raw.lastChat)) base.lastChat = raw.lastChat;
   if (typeof raw.alwaysOnTop === 'boolean') base.alwaysOnTop = raw.alwaysOnTop;
   if (isTheme(raw.theme)) base.theme = raw.theme;
   base.font = cleanFont(raw.font);
@@ -414,7 +430,7 @@ function sendPetSettings() {
   if (!petWindow || petWindow.isDestroyed()) return;
   const [x, y] = petWindow.getPosition();
   const area = screen.getDisplayMatching({ x, y, width: PET_SIZE, height: PET_SIZE }).bounds;
-  tellPet({ type: 'settings', level: config.level, chatOpen: !!(popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible()), away: petAway, headroom: y - area.y });
+  tellPet({ type: 'settings', level: config.level, chatOpen: fanOpen || isPopupVisible(), away: petAway, headroom: y - area.y });
 }
 
 function setAway(value) {
@@ -457,8 +473,101 @@ function getPetBounds() {
 }
 
 // ---------------------------------------------------------------------------
+// 펼치는 단추 (fanWindow)
+// ---------------------------------------------------------------------------
+
+/** 누를 때 바로 펼쳐지도록 미리 만들어 숨겨 둔다 */
+function createFanWindow() {
+  fanWindow = new BrowserWindow({
+    width: FAN_SIZE,
+    height: FAN_SIZE,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    alwaysOnTop: !!config.alwaysOnTop,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    title: '클로드 펫 고르기',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+  hardenLocalWindow(fanWindow);
+  fanWindow.loadFile(path.join(__dirname, 'fan.html'));
+  fanWindow.on('blur', () => closeFan()); // 바깥을 누르면 닫힌다
+  fanWindow.webContents.on('render-process-gone', () => {
+    closeFan(true);
+    setTimeout(() => fanWindow && !fanWindow.isDestroyed() && fanWindow.webContents.reload(), 1000);
+  });
+  fanWindow.on('close', (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    closeFan(true);
+  });
+  fanWindow.on('closed', () => {
+    fanWindow = null;
+  });
+}
+
+function openFan() {
+  if (!fanWindow || fanWindow.isDestroyed()) return;
+  clearTimeout(fanTimer);
+  const pet = getPetBounds();
+  const { bounds, spots } = fanLayout(pet, screen.getDisplayMatching(pet).workArea, FAN_ITEMS);
+  fanOpen = true;
+  fanWindow.setBounds(bounds);
+  fanWindow.show();
+  fanWindow.focus();
+  // 펫은 그 위에 두어 다시 누르거나 끌 수 있게 한다
+  petWindow.moveTop();
+  stageWindow.moveTop();
+  fanWindow.webContents.send('fan:event', { open: true, spots });
+  sendPetSettings();
+}
+
+function closeFan(now = false) {
+  if (!fanWindow || fanWindow.isDestroyed()) return;
+  if (fanOpen) {
+    fanOpen = false;
+    fanClosedAt = Date.now();
+    fanWindow.webContents.send('fan:event', { open: false });
+    clearTimeout(fanTimer);
+    fanTimer = setTimeout(hideFan, FAN_CLOSE_MS);
+    sendPetSettings();
+  }
+  if (now) hideFan();
+}
+
+function hideFan() {
+  clearTimeout(fanTimer);
+  if (!fanOpen && fanWindow && !fanWindow.isDestroyed()) fanWindow.hide();
+}
+
+function pickFromFan(id) {
+  closeFan();
+  if (CHATS.includes(id)) return showChat(id);
+  const item = FAN_ITEMS.find((i) => i.id === id);
+  if (item && item.url) openExternalSafe(item.url);
+}
+
+// ---------------------------------------------------------------------------
 // 팝업 창 (popupWindow)
 // ---------------------------------------------------------------------------
+
+function isPopupVisible() {
+  return !!popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible();
+}
 
 function createPopupWindow() {
   const size = config.popupSize || { width: POPUP_DEFAULT_WIDTH, height: POPUP_DEFAULT_HEIGHT };
@@ -559,7 +668,16 @@ function configureClaudeSession(claudeSession) {
   }
 }
 
-function createClaudeView() {
+/** 지금 고른 대화의 화면 */
+function activePane() {
+  return panes[config.lastChat];
+}
+
+function paneAlive(pane) {
+  return !!pane && !pane.view.webContents.isDestroyed();
+}
+
+function configureClaude() {
   const claudeSession = session.fromPartition(CLAUDE_PARTITION);
   const chromeUA = buildChromeUserAgent();
   try {
@@ -568,8 +686,10 @@ function createClaudeView() {
     console.warn('[session] User-Agent 설정 실패:', err.message);
   }
   configureClaudeSession(claudeSession);
+}
 
-  view = new WebContentsView({
+function createClaudeView(chat) {
+  const view = new WebContentsView({
     webPreferences: {
       partition: CLAUDE_PARTITION,
       contextIsolation: true,
@@ -581,10 +701,12 @@ function createClaudeView() {
     },
   });
   view.setBackgroundColor(themePage(config.theme));
+  const pane = { view, attached: false, failed: false, loading: false, cssKey: null, login: false };
+  panes[chat] = pane;
 
   const wc = view.webContents;
   try {
-    wc.setUserAgent(chromeUA);
+    wc.setUserAgent(buildChromeUserAgent());
   } catch (_) {
     /* 세션 UA가 이미 적용됨 */
   }
@@ -598,39 +720,60 @@ function createClaudeView() {
   });
 
   wc.on('dom-ready', () => {
-    themeCssKey = null; // 새 문서가 열리면 앞서 넣은 CSS 는 사라져 있다
+    pane.cssKey = null; // 새 문서가 열리면 앞서 넣은 CSS 는 사라져 있다
     applyTheme();
   });
-  wc.on('did-start-loading', () => setLoading(true));
-  wc.on('did-stop-loading', () => setLoading(false));
-  wc.on('did-navigate', () => {
-    viewFailed = false;
+  wc.on('did-start-loading', () => setLoading(pane, true));
+  wc.on('did-stop-loading', () => setLoading(pane, false));
+  wc.on('did-navigate', (_event, url) => {
+    pane.failed = false;
+    if (chat === 'duet') backToDuet(pane, url);
     scheduleViewStateBroadcast();
   });
-  wc.on('did-navigate-in-page', () => scheduleViewStateBroadcast());
+  wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (chat === 'duet' && isMainFrame) backToDuet(pane, url);
+    scheduleViewStateBroadcast();
+  });
   wc.on('page-title-updated', () => scheduleViewStateBroadcast());
   wc.on('did-finish-load', () => scheduleViewStateBroadcast());
   wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (isMainFrame && errorCode !== -3) {
       console.warn(`[view] 로드 실패 (${errorCode} ${errorDescription}) ${validatedURL}`);
-      viewProjectId = null; // 다시 열 때 새로 불러온다
-      viewFailed = true;
-      sendError('클로드 화면을 열지 못했습니다. 인터넷 연결을 확인해 주세요.');
+      if (chat === 'project') viewProjectId = null; // 다시 열 때 새로 불러온다
+      pane.failed = true;
+      if (pane === activePane()) sendError('클로드 화면을 열지 못했습니다. 인터넷 연결을 확인해 주세요.');
     }
   });
-  wc.on('context-menu', (_event, params) => showViewContextMenu(params));
+  wc.on('context-menu', (_event, params) => showViewContextMenu(wc, params));
   wc.on('render-process-gone', (_event, details) => {
     console.warn('[view] 렌더러가 종료되었습니다:', details && details.reason);
+    if (chat === 'project') viewProjectId = null;
+    pane.failed = true; // 다시 열 때 새로 불러온다
     scheduleViewStateBroadcast();
   });
-
-  viewAttached = false;
+  return pane;
 }
 
-function setLoading(value) {
-  if (loading === value) return;
-  loading = value;
+function setLoading(pane, value) {
+  if (pane.loading === value) return;
+  pane.loading = value;
   scheduleViewStateBroadcast();
+}
+
+function claudePath(url) {
+  const parsed = parseUrl(url);
+  return parsed && parsed.hostname === 'claude.ai' ? parsed.pathname : '';
+}
+const isDuetUrl = (url) => /^\/messages(\/|$)/.test(claudePath(url));
+const isLoginUrl = (url) => /^\/(login|magic-link|verify|sso|oauth|onboarding)/.test(claudePath(url));
+
+/** 듀엣 화면에서 로그인하면 보통 대화로 넘어가므로, 로그인이 끝난 때 한 번 듀엣으로 데려온다 */
+function backToDuet(pane, url) {
+  if (isLoginUrl(url)) pane.login = true;
+  else if (claudePath(url)) {
+    if (pane.login && !isDuetUrl(url)) setImmediate(() => loadUrlSafe(pane.view, DUET_URL));
+    pane.login = false;
+  }
 }
 
 function sendError(message) {
@@ -640,20 +783,24 @@ function sendError(message) {
 /** 고른 디자인의 CSS 를 claude.ai 화면에만 넣는다. 로그인 창과 다른 사이트에는 넣지 않는다. */
 let themeJob = Promise.resolve();
 function applyTheme() {
-  themeJob = themeJob.then(async () => {
-    if (!view || view.webContents.isDestroyed()) return;
-    const wc = view.webContents;
-    view.setBackgroundColor(themePage(config.theme));
-    const url = parseUrl(wc.getURL());
-    if (themeCssKey) {
-      const key = themeCssKey;
-      themeCssKey = null;
-      await wc.removeInsertedCSS(key);
-    }
-    const css = [themeCss(config.theme), fontCss(config.theme, config.font, config.fontScale)].filter(Boolean).join('\n');
-    if (css && url && url.hostname === 'claude.ai') themeCssKey = await wc.insertCSS(css);
-  }).catch((err) => console.warn('[theme] 디자인을 넣지 못했습니다:', err.message));
+  for (const pane of Object.values(panes)) {
+    themeJob = themeJob.then(() => applyThemeTo(pane)).catch((err) => console.warn('[theme] 디자인을 넣지 못했습니다:', err.message));
+  }
   return themeJob;
+}
+
+async function applyThemeTo(pane) {
+  if (!paneAlive(pane)) return;
+  const wc = pane.view.webContents;
+  pane.view.setBackgroundColor(themePage(config.theme));
+  const url = parseUrl(wc.getURL());
+  if (pane.cssKey) {
+    const key = pane.cssKey;
+    pane.cssKey = null;
+    await wc.removeInsertedCSS(key);
+  }
+  const css = [themeCss(config.theme), fontCss(config.theme, config.font, config.fontScale)].filter(Boolean).join('\n');
+  if (css && url && url.hostname === 'claude.ai') pane.cssKey = await wc.insertCSS(css);
 }
 
 function setTheme(id) {
@@ -782,31 +929,34 @@ function setupChildWindow(child) {
 function scheduleViewStateBroadcast() {
   clearTimeout(viewStateTimer);
   viewStateTimer = setTimeout(() => {
-    if (popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible()) broadcastState();
+    if (isPopupVisible()) broadcastState();
   }, 120);
 }
 
 function getViewState() {
-  if (!view || view.webContents.isDestroyed()) {
+  const pane = panes.project;
+  if (!paneAlive(pane)) {
     return { url: '', title: '', uuid: null, isProject: false, suggestedName: '' };
   }
-  const url = view.webContents.getURL() || '';
-  const rawTitle = view.webContents.getTitle() || '';
+  const url = pane.view.webContents.getURL() || '';
+  const rawTitle = pane.view.webContents.getTitle() || '';
   const uuid = extractProjectIdFromUrl(url);
   const title = cleanProjectTitle(rawTitle);
   const suggestedName = uuid ? title || `프로젝트 ${uuid.slice(0, 8)}` : '';
   return { url, title, uuid, isProject: !!uuid, suggestedName };
 }
 
-/** 팝업의 위쪽 줄과 아래쪽 줄 사이를 뷰가 덮도록 위치/크기 동기화 */
+/** 팝업의 위쪽 줄과 아래쪽 줄 사이를 뷰가 덮도록 위치/크기 동기화. 듀엣에는 고를 프로젝트가 없어 아래쪽 줄도 덮는다. */
 function updateViewBounds() {
-  if (!view || !popupWindow || popupWindow.isDestroyed()) return;
+  const pane = activePane();
+  if (!pane || !popupWindow || popupWindow.isDestroyed()) return;
   const [width, height] = popupWindow.getContentSize();
-  view.setBounds({
+  const footer = config.lastChat === 'project' ? FOOTER_HEIGHT : 0;
+  pane.view.setBounds({
     x: 0,
     y: HEADER_HEIGHT,
     width: Math.max(0, Math.round(width)),
-    height: Math.max(0, Math.round(height - HEADER_HEIGHT - FOOTER_HEIGHT)),
+    height: Math.max(0, Math.round(height - HEADER_HEIGHT - footer)),
   });
 }
 
@@ -815,52 +965,92 @@ function updateViewBounds() {
  * 프로젝트 관리 드로어가 열려 있을 때는 뷰를 떼어내 팝업 HTML(드로어)이 그 영역에 보이게 한다.
  */
 function syncViewAttachment() {
-  if (!view || !popupWindow || popupWindow.isDestroyed()) return;
-  const shouldAttach = popupWindow.isVisible() && !drawerOpen && !popupWindow.isMinimized();
+  if (!popupWindow || popupWindow.isDestroyed()) return;
+  const visible = popupWindow.isVisible() && !drawerOpen && !popupWindow.isMinimized();
+  const active = activePane();
 
-  if (shouldAttach && !viewAttached) {
-    popupWindow.contentView.addChildView(view);
-    viewAttached = true;
-  } else if (!shouldAttach && viewAttached) {
-    popupWindow.contentView.removeChildView(view);
-    viewAttached = false;
+  // 새 화면을 먼저 붙이고 앞의 것을 떼어야 바꿀 때 빈 바탕이 비치지 않는다
+  if (visible && active && !active.attached) {
+    updateViewBounds();
+    popupWindow.contentView.addChildView(active.view);
+    active.attached = true;
   }
-  if (viewAttached) updateViewBounds();
+  for (const pane of Object.values(panes)) {
+    if (pane && pane.attached && !(visible && pane === active)) {
+      popupWindow.contentView.removeChildView(pane.view);
+      pane.attached = false;
+    }
+  }
+  if (active && active.attached) updateViewBounds();
 }
 
+/** 보이는 대화에 바로 쓸 수 있게 초점을 준다 */
 function focusView() {
-  if (!view || view.webContents.isDestroyed()) return;
+  const pane = activePane();
+  if (!paneAlive(pane) || !pane.attached) return;
   try {
-    view.webContents.focus();
+    pane.view.webContents.focus();
   } catch (_) {
     /* 포커스 실패는 치명적이지 않음 */
   }
 }
 
+/** 고른 대화의 화면을 (처음이면 만들고) 불러 둔다. 이미 열려 있으면 보던 대화와 쓰던 글을 그대로 둔다. */
 function ensureViewLoaded() {
-  if (!view || view.webContents.isDestroyed()) return;
-  const current = view.webContents.getURL();
+  const pane = activePane() || createClaudeView(config.lastChat);
+  if (!paneAlive(pane)) return;
+  const current = pane.view.webContents.getURL();
+  if (config.lastChat === 'duet') {
+    if (!current || pane.failed) loadUrlSafe(pane.view, DUET_URL);
+    return;
+  }
   const selected = getSelectedProject();
   if (selected) {
-    // 이미 이 프로젝트를 열어 둔 상태면 보고 있던 대화와 쓰던 글을 그대로 둔다.
     if (!current || viewProjectId !== selected.id) loadProject(selected.id);
-  } else if (!current || viewFailed) {
-    loadUrlSafe(view, CLAUDE_NEW_URL);
+  } else if (!current || pane.failed) {
+    loadProjectView(CLAUDE_NEW_URL);
   }
+}
+
+function setChat(chat) {
+  if (config.lastChat === chat) return;
+  config.lastChat = chat;
+  saveConfig();
+}
+
+/** 프로젝트나 듀엣을 골라서 연다 (펼친 단추, 대화창 위쪽 줄) */
+function showChat(chat) {
+  setChat(chat);
+  drawerOpen = false;
+  const pane = panes[chat];
+  // 듀엣 화면에서 다른 곳으로 가 있었다면 듀엣으로 돌아온다 (로그인하는 중이면 그대로)
+  if (chat === 'duet' && paneAlive(pane) && !pane.failed) {
+    const url = pane.view.webContents.getURL();
+    if (url && !isDuetUrl(url) && !isLoginUrl(url) && !pane.loading) loadUrlSafe(pane.view, DUET_URL);
+  }
+  if (!isPopupVisible()) return showPopup();
+  ensureViewLoaded();
+  syncViewAttachment();
+  focusView();
+  broadcastState();
+  refreshTrayMenu();
 }
 
 /** 고른 프로젝트(없으면 보통 대화)에서 새 대화 */
 function startNewChat() {
   const selected = getSelectedProject();
-  showPopup();
-  if (drawerOpen) setDrawer(false);
+  showChat('project');
   if (selected) loadProject(selected.id);
-  else loadUrlSafe(view, CLAUDE_NEW_URL);
+  else loadProjectView(CLAUDE_NEW_URL);
 }
 
 function loadProject(id) {
   viewProjectId = id;
-  loadUrlSafe(view, projectUrl(id));
+  loadProjectView(projectUrl(id));
+}
+
+function loadProjectView(url) {
+  loadUrlSafe((panes.project || createClaudeView('project')).view, url);
 }
 
 function loadUrlSafe(webContentsView, url) {
@@ -883,6 +1073,7 @@ function loadUrlSafe(webContentsView, url) {
 function showPopup() {
   if (!popupWindow || popupWindow.isDestroyed()) return;
 
+  closeFan();
   positionPopup();
   try {
     popupWindow.setAlwaysOnTop(!!config.alwaysOnTop, 'floating');
@@ -895,8 +1086,7 @@ function showPopup() {
 
   if (!drawerOpen) ensureViewLoaded();
   syncViewAttachment();
-  updateViewBounds();
-  if (viewAttached) focusView();
+  focusView();
 
   sendPetSettings();
   broadcastState();
@@ -913,14 +1103,7 @@ function hidePopup() {
   }
   drawerOpen = false;
   // 숨긴 동안에는 뷰를 떼어 둔다. 다시 열 때 syncViewAttachment() 가 새로 붙여 그리기 문제를 막는다.
-  if (view && viewAttached) {
-    try {
-      popupWindow.contentView.removeChildView(view);
-    } catch (_) {
-      /* 무시 */
-    }
-    viewAttached = false;
-  }
+  syncViewAttachment();
   sendPetSettings();
   broadcastState();
   refreshTrayMenu();
@@ -935,12 +1118,10 @@ function togglePopup() {
 function setDrawer(open, mode = 'projects') {
   drawerOpen = !!open;
   drawerMode = mode;
+  if (drawerOpen && mode === 'projects') setChat('project');
+  if (!drawerOpen) ensureViewLoaded();
   syncViewAttachment();
-  updateViewBounds();
-  if (!drawerOpen) {
-    ensureViewLoaded();
-    if (viewAttached) focusView();
-  }
+  if (!drawerOpen) focusView();
   broadcastState();
 }
 
@@ -952,13 +1133,14 @@ function buildState() {
   return {
     projects: config.projects.map((p) => ({ id: p.id, name: p.name, url: p.url })),
     selectedProjectId: config.lastSelectedProjectId || null,
+    chat: config.lastChat,
     viewState: getViewState(),
     drawerOpen,
     drawerMode,
     theme: config.theme,
     font: config.font,
     fontScale: config.fontScale,
-    loading,
+    loading: !!activePane() && activePane().loading,
   };
 }
 
@@ -998,14 +1180,12 @@ function addProjectFromInput(payload) {
   config.lastSelectedProjectId = project.id;
   saveConfig();
 
+  setChat('project');
   drawerOpen = false;
+  if (isSameProjectUrl(getViewState().url, project.id)) viewProjectId = project.id;
+  else loadProject(project.id);
   syncViewAttachment();
-  updateViewBounds();
-  if (view && !view.webContents.isDestroyed()) {
-    if (!isSameProjectUrl(view.webContents.getURL(), project.id)) loadProject(project.id);
-    else viewProjectId = project.id;
-  }
-  if (viewAttached) focusView();
+  focusView();
   refreshTrayMenu();
   broadcastState();
   return { ok: true, updated, project: { ...project }, state: buildState() };
@@ -1062,11 +1242,12 @@ function selectProjectById(id) {
   if (!id) {
     config.lastSelectedProjectId = null;
     viewProjectId = null;
+    config.lastChat = 'project';
     saveConfig();
     drawerOpen = false;
+    loadProjectView(CLAUDE_NEW_URL);
     syncViewAttachment();
-    loadUrlSafe(view, CLAUDE_NEW_URL);
-    if (viewAttached) focusView();
+    focusView();
     broadcastState();
     return { ok: true, state: buildState() };
   }
@@ -1074,36 +1255,29 @@ function selectProjectById(id) {
   if (!project) return { ok: false, error: '프로젝트를 찾을 수 없어요.', state: buildState() };
 
   config.lastSelectedProjectId = project.id;
+  config.lastChat = 'project';
   saveConfig();
 
   drawerOpen = false;
+  if (isSameProjectUrl(getViewState().url, project.id)) viewProjectId = project.id;
+  else loadProject(project.id);
   syncViewAttachment();
-  updateViewBounds();
-  if (!isSameProjectUrl(view ? view.webContents.getURL() : '', project.id)) {
-    loadProject(project.id);
-  } else {
-    viewProjectId = project.id;
-  }
-  if (viewAttached) focusView();
+  focusView();
   broadcastState();
   return { ok: true, state: buildState() };
 }
 
 function openProjectsPage() {
-  drawerOpen = false;
-  if (!popupWindow.isVisible()) showPopup();
-  syncViewAttachment();
-  updateViewBounds();
+  showChat('project');
   viewProjectId = config.lastSelectedProjectId; // 목록을 보던 중 창을 숨겼다 열어도 그대로 둔다.
-  loadUrlSafe(view, CLAUDE_PROJECTS_URL);
-  if (viewAttached) focusView();
+  loadProjectView(CLAUDE_PROJECTS_URL);
   broadcastState();
   return buildState();
 }
 
 async function openInDesktopApp() {
   const selected = getSelectedProject();
-  const id = extractProjectIdFromUrl(view.webContents.getURL()) || (selected && selected.id);
+  const id = extractProjectIdFromUrl(getViewState().url) || (selected && selected.id);
   if (!id) return sendError('먼저 프로젝트를 골라 주세요.');
   try {
     await shell.openExternal(DESKTOP_DEEPLINK_PREFIX + id);
@@ -1205,11 +1379,10 @@ function setCharacter(id) {
 
 /** 펫·트레이·헤더의 ⋯ 가 함께 쓰는 메뉴 */
 function buildMenuTemplate() {
-  const visible = !!(popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible());
-  const page = visible
+  const page = isPopupVisible()
     ? [
-        { label: '새로 고침', click: () => view.webContents.reload() },
-        { label: '클로드 앱에서 열기', click: () => openInDesktopApp() },
+        { label: '새로 고침', click: () => activePane().view.webContents.reload() },
+        { label: '클로드 앱에서 열기', visible: config.lastChat === 'project', click: () => openInDesktopApp() },
       ]
     : [{ label: '열기', accelerator: HOTKEY, registerAccelerator: false, click: () => showPopup() }];
   return [
@@ -1289,8 +1462,7 @@ function petMotions() {
 
 /** 대화창이 열려 있으면 그 위에 띄운다 (항상 위 창에 가려지지 않게) */
 function ask(options) {
-  const open = popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible();
-  return open ? dialog.showMessageBox(popupWindow, options) : dialog.showMessageBox(options);
+  return isPopupVisible() ? dialog.showMessageBox(popupWindow, options) : dialog.showMessageBox(options);
 }
 
 function startUpdater() {
@@ -1304,7 +1476,7 @@ function startUpdater() {
       saveConfig();
     },
     canRestart: () => {
-      if (!popupWindow || popupWindow.isDestroyed() || popupWindow.isVisible()) return false;
+      if (!popupWindow || popupWindow.isDestroyed() || isPopupVisible() || fanOpen) return false;
       if (!popupUsedAt) return Date.now() - startedAt < FRESH_MS || petAway;
       return petAway && Date.now() - popupUsedAt > QUIET_MS;
     },
@@ -1355,7 +1527,7 @@ function createTray() {
 function setAlwaysOnTop(value) {
   config.alwaysOnTop = !!value;
   saveConfig();
-  for (const win of [petWindow, stageWindow, popupWindow]) {
+  for (const win of [petWindow, stageWindow, fanWindow, popupWindow]) {
     if (win && !win.isDestroyed()) {
       try {
         win.setAlwaysOnTop(config.alwaysOnTop, 'floating');
@@ -1389,12 +1561,11 @@ function quitApp() {
 // 내장 뷰 우클릭 메뉴 (복사/붙여넣기 등)
 // ---------------------------------------------------------------------------
 
-function showViewContextMenu(params) {
+function showViewContextMenu(wc, params) {
   if (!popupWindow || popupWindow.isDestroyed()) return;
   const template = [];
-  const wc = view ? view.webContents : null;
 
-  if (wc && wc.navigationHistory) {
+  if (wc.navigationHistory) {
     if (wc.navigationHistory.canGoBack()) {
       template.push({ label: '뒤로', click: () => wc.navigationHistory.goBack() });
     }
@@ -1496,6 +1667,16 @@ function registerIpc() {
     }
   });
 
+  // --- 프로젝트 / 듀엣 ---
+  ipcMain.handle('chat:show', (_event, chat) => {
+    if (CHATS.includes(chat)) showChat(chat);
+    return buildState();
+  });
+
+  // --- 펼친 단추 ---
+  ipcMain.on('fan:pick', (_event, id) => fanOpen && pickFromFan(id));
+  ipcMain.on('fan:close', () => closeFan());
+
   // --- 드로어 ---
   ipcMain.handle('drawer:open', () => {
     setDrawer(true);
@@ -1528,17 +1709,22 @@ function registerIpc() {
 
   // --- 캐릭터 창 이벤트 ---
   ipcMain.on('pet:click', () => {
-    togglePopup();
     tellPet({ type: 'click' });
+    if (isPopupVisible()) hidePopup();
+    else if (fanOpen || fanAtPress) closeFan();
+    else openFan();
+    fanAtPress = false;
   });
   ipcMain.on('pet:hover', () => tellPet({ type: 'hover' }));
   ipcMain.on('pet:drop', () => {
     dragAt = null;
+    fanAtPress = false;
     tellPet({ type: 'drop' });
   });
 
   ipcMain.on('pet:drag-start', () => {
     if (!petWindow || petWindow.isDestroyed()) return;
+    fanAtPress = fanOpen || Date.now() - fanClosedAt < 250;
     const [x, y] = petWindow.getPosition();
     dragAt = { x, y };
   });
@@ -1548,6 +1734,7 @@ function registerIpc() {
     const dx = Number(delta && delta.dx) || 0;
     const dy = Number(delta && delta.dy) || 0;
     if (!dx && !dy) return;
+    closeFan(true);
     tellPet({ type: 'drag', dx });
     if (!dragAt) {
       const [x, y] = petWindow.getPosition();
@@ -1560,6 +1747,7 @@ function registerIpc() {
 
   ipcMain.on('pet:context-menu', () => {
     if (!petWindow || petWindow.isDestroyed()) return;
+    closeFan();
     Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: petWindow });
   });
 }
@@ -1581,10 +1769,11 @@ function init() {
   registerIpc();
   createPetWindow();
   createPopupWindow();
-  createClaudeView();
+  createFanWindow();
+  configureClaude();
   setTimeout(() => {
-    updateViewBounds();
     ensureViewLoaded();
+    updateViewBounds();
   }, PRELOAD_MS);
   createTray();
   registerShortcuts();

@@ -15,6 +15,8 @@
   const btnSubmit = $('btnSubmit');
   const toast = $('toast');
 
+  const tabs = { project: $('tabProject'), duet: $('tabDuet') };
+
   let state = null;
   let editingId = null;
   let shownDrawer = '';
@@ -44,6 +46,11 @@
     if (!next) return;
     state = next;
     document.documentElement.dataset.theme = state.theme;
+    for (const [chat, tab] of Object.entries(tabs)) {
+      tab.classList.toggle('accent', state.chat === chat);
+      tab.setAttribute('aria-pressed', String(state.chat === chat));
+    }
+    $('footer').classList.toggle('hidden', state.chat !== 'project');
     renderSelect();
     const view = state.viewState || {};
     btnSave.classList.toggle('hidden', state.drawerOpen || !view.isProject || state.projects.some((p) => p.id === view.uuid));
@@ -226,6 +233,7 @@
     const view = state.viewState || {};
     take(await api.addProject({ name: view.suggestedName, urlOrId: view.url }));
   });
+  for (const [chat, tab] of Object.entries(tabs)) tab.addEventListener('click', async () => apply(await api.showChat(chat)));
   $('btnMore').addEventListener('click', () => api.openMenu());
   $('btnHide').addEventListener('click', () => api.hidePopup());
   $('btnDrawerClose').addEventListener('click', async () => apply(await api.closeDrawer()));

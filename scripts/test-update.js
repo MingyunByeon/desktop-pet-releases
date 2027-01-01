@@ -43,7 +43,8 @@ app.whenReady().then(async () => {
   (await label()).click(); fake.emit('error', new Error('net')); await wait(60);
   check('실패하면 알려 줌', boxes.at(-1)?.startsWith('업데이트를 확인하지 못했습니다'), boxes);
 
-  await run('claudePet.petClick()'); await wait(300); // 대화창을 연다
+  const fan = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('고르기'));
+  await run('claudePet.petClick()'); await fan.webContents.executeJavaScript(`document.getElementById('project').click()`); await wait(300); // 대화창을 연다
   const before = boxes.length;
   fake.emit('update-available', { version: '9.0.0' }); await wait(60);
   check('받는 중 표시', (await label()).label === '새 버전 9.0.0 받는 중…');
