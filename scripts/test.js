@@ -186,6 +186,11 @@ app.whenReady().then(async () => {
   if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); await run(pop, `document.getElementById('fontSearch').value='';document.getElementById('fontSearch').dispatchEvent(new Event('input'))`); await wait(500); fs.writeFileSync(path.join(process.env.SHOTS, 'fonts-top.png'), (await pop.webContents.capturePage()).toPNG()); }
   await click('btnFontClose'); await wait(400);
   check('대화 글꼴이 바뀜', (await style('.font-claude-response p', 'fontFamily')).startsWith(`"${family}"`) && (await style('.font-claude-response', 'zoom')) === '1.2');
+  const f = `"${family}"`;
+  const fonts = await Promise.all(['.prose p', '.prose li', '.prose .w', '.standard-markdown', inner, '[data-testid="chat-input"]'].map((x) => style(x, 'fontFamily')));
+  check('새 화면의 답변 글꼴도 바뀜', fonts.every((x) => x.startsWith(f)), fonts);
+  check('답변 글자는 한 번만 커짐', (await style('.prose', 'zoom')) === '1.2' && (await style('.standard-markdown', 'zoom')) === '1' && (await style('[data-testid="assistant-message"]', 'zoom')) === '1');
+  check('새 화면의 코드와 아이콘은 그대로', (await style('.prose code', 'fontFamily')).startsWith('D2Coding') && (await style('[data-cds="Icon"]', 'fontFamily')).startsWith('Anthropicons'));
   check('내 말풍선 글자도 한 번만 커짐', (await style(inner, 'zoom')) === '1.2' && (await style(bubble, 'zoom')) === '1');
   check('위쪽 줄 글꼴이 바뀜', (await run(pop, `getComputedStyle(document.getElementById('projectSelect')).fontFamily`)).startsWith(`"${family}"`));
   check('코드는 고정폭', (await style('.font-claude-response code', 'fontFamily')).startsWith('D2Coding'), await style('.font-claude-response code', 'fontFamily'));

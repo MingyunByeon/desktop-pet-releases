@@ -11,13 +11,18 @@
 
 const ROOT = 'html:not([data-mode="dark"]):not(.dark):not(.darkTheme)';
 
+// 답변 글이 담긴 상자. 클로드 화면은 계정마다 이름표가 달라 알려진 것을 모두 적고, 겹치면 가장 바깥 하나만 고른다.
+const REPLY = '[data-testid="assistant-message"], [data-cds="AssistantMessage"]';
+const PROSE = `.font-claude-response, [data-cds="Prose"], .standard-markdown, .progressive-markdown, :is(${REPLY}) .prose`;
+const MINE = '[data-cds="UserMessage"], [data-testid="user-message"], [data-user-message-bubble]';
+
 const S = {
   header: ['[data-testid="chat-header"]', '[data-cds-part="toolbar-ground"]'],
   sidebar: ['aside[aria-label="Sidebar"]', 'nav[aria-label="Sidebar"]', '.dframe-sidebar'],
   // 말풍선 바깥 상자만 칠한다. 안쪽 글 상자(user-message)까지 칠하면 말풍선이 두 겹으로 보인다.
   user: ['.cds-message-bubble', '[data-user-message-bubble="true"]'],
   userText: ['[data-testid="user-message"]'],
-  answer: ['.font-claude-response:not(.font-claude-response *)'],
+  answer: [`:is(${PROSE}):not(:is(${PROSE}) *, :is(${MINE}), :is(${MINE}) *)`],
   input: ['[data-testid="chat-input"]'],
   composer: ['[data-cds="ChatComposer"] .bg-surface-3:not(.bg-surface-3 *)', '[data-cds="ChatComposer"] [data-cds-part="composer-card"]'],
 };
@@ -57,13 +62,17 @@ function cleanFont(name) {
 /** 대화 글자의 글꼴과 크기. 코드는 고정폭을 지킨다. */
 function fontCss(theme, font, scale) {
   if (theme === 'none' && !font && scale === 100) return '';
-  const box = [...S.answer, ...S.userText, ...S.input];
+  const box = [...S.answer, ...S.userText, ...S.input].join(', ');
   const parts = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, strong, em, a, .font-claude-response-body';
+  // 코드, 수식, 아이콘은 글꼴을 바꾸면 깨진다
+  const code = 'pre, pre *, code, code *, kbd';
+  const icon = 'svg, svg *, math, math *, .katex, .katex *, [data-cds="Icon"], [data-cds="Icon"] *, [class*="icon" i], [class*="icon" i] *';
   const family = `${font ? `"${font}", ` : ''}${BASE_FONT}`;
+  const text = `:is(${box}), :is(${box}) *:not(${code}, ${icon}), :is(${REPLY}) :is(${parts}):not(${code}, ${icon})`;
   return [
-    theme === 'none' && !font ? '' : `:is(${box.join(', ')}), :is(${box.join(', ')}) :is(${parts}) { font-family: ${family} !important; }`,
-    `:is(${box.join(', ')}) :is(pre, pre *, code, kbd) { font-family: ${CODE_FONT} !important; }`,
-    scale === 100 ? '' : `:is(${box.join(', ')}) { zoom: ${scale / 100} !important; }`,
+    theme === 'none' && !font ? '' : `${text} { font-family: ${family} !important; --_prose-font-body: ${family} !important; --_prose-font-heading: ${family} !important; }`,
+    `:is(${box}) :is(${code}):not(${icon}) { font-family: ${CODE_FONT} !important; }`,
+    scale === 100 ? '' : `:is(${box}) { zoom: ${scale / 100} !important; }`,
   ].join('\n');
 }
 
