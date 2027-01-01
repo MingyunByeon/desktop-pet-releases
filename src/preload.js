@@ -24,6 +24,11 @@ const api = {
   connectSocrates: (home) => ipcRenderer.invoke('socrates:connect', home),
   openSheet: (id) => ipcRenderer.send('sheet:open', id),
 
+  // ---- 일정 알림(bubble.html) ----
+  onAlerts: (callback) => ipcRenderer.on('alerts:show', (_event, list) => callback(list)),
+  alertOpen: (id) => ipcRenderer.send('alerts:open', id),
+  alertClose: (id) => ipcRenderer.send('alerts:close', id),
+
   // ---- 글꼴 ----
   listFonts: () => ipcRenderer.invoke('fonts:list'),
   setFont: (payload) => ipcRenderer.invoke('fonts:set', payload),

@@ -1,0 +1,13 @@
+/* 일정 알림 말풍선. 크기 숫자는 main.js 의 BUBBLE 과 같아야 한다: 둘레 16, 안쪽 위아래 6, 줄 48 */
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+body { padding: 16px; box-sizing: border-box; font: 15px/1.35 Pretendard, 'Malgun Gothic', '맑은 고딕', 'Noto Sans CJK KR', sans-serif; color: #3a302a; }
+#list { box-sizing: border-box; height: 100%; padding: 6px; border-radius: 16px; background: #ffffff; box-shadow: 0 1px 2px rgba(58, 48, 42, .1), 0 5px 14px rgba(58, 48, 42, .16); }
+.row { display: flex; align-items: center; height: 48px; border-radius: 10px; }
+.row:hover { background: #f5f1ec; }
+button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; outline: none; }
+.open { flex: 1; min-width: 0; height: 100%; padding: 0 0 0 10px; }
+.open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open b { margin-right: 6px; }
+.open small { display: block; font-size: 12px; color: #75695f; }
+.close { flex: none; display: grid; place-items: center; width: 34px; height: 34px; margin-right: 4px; padding: 0; color: #b3a598; }
+.close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }

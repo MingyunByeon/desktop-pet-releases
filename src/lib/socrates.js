@@ -10,7 +10,8 @@
  */
 const http = require('http');
 const crypto = require('crypto');
-const { DAYS, toDate, shelf, pick, toEvent, agenda } = require('./agenda');
+const { AHEAD, SHAPE, toDate, shelf, pick, toEvent, agenda } = require('./agenda');
+const { dueAlerts } = require('./alerts');
 
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3';
@@ -92,7 +93,7 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
       file = folder && (await find(`name = 'data.json' and '${folder.id}' in parents`));
     }
     if (!file) return {};
-    if (file.id === data.file && file.modifiedTime === data.modified && data.pickedOn === today) return {};
+    if (file.id === data.file && file.modifiedTime === data.modified && data.pickedOn === today && data.shape === SHAPE) return {};
     return { ...pick(await google(`${DRIVE}/files/${file.id}?alt=media`), today), file: file.id, modified: file.modifiedTime, pickedOn: today };
   }
 
@@ -100,7 +101,7 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
     const list = ((await google(`${CALENDAR}/users/me/calendarList?minAccessRole=reader`)).items || []).map((c) => ({ id: c.id, color: c.backgroundColor, primary: !!c.primary }));
     const chosen = list.filter((c) => (ids.length ? ids.includes(c.id) : c.primary));
     const [y, m, d] = today.split('-').map(Number);
-    const query = new URLSearchParams({ timeMin: new Date(y, m - 1, d).toISOString(), timeMax: new Date(y, m - 1, d + DAYS).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
+    const query = new URLSearchParams({ timeMin: new Date(y, m - 1, d).toISOString(), timeMax: new Date(y, m - 1, d + AHEAD).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
     const events = await Promise.all(chosen.map(async (c) => ((await google(`${CALENDAR}/calendars/${encodeURIComponent(c.id)}/events?${query}`)).items || []).filter((e) => e.status !== 'cancelled').map((e) => toEvent(c, e))));
     return events.flat();
   }
@@ -222,6 +223,12 @@ function createSocrates({ fetch, openExternal, load, save, onChange, onConnected
     view,
     disconnect: () => { stopWaiting(); drop(false); },
     account: () => (data.token ? data.account || '' : null),
+    /** 지금 알릴 일정 [{ id, time, title, hidden, left }] */
+    alerts: (now = new Date()) => {
+      if (!data.token) return [];
+      const minutes = now.getHours() * 60 + now.getMinutes();
+      return dueAlerts(data.events || [], data.periods || [], toDate(now), minutes);
+    },
     /** 구글 시트 주소만 돌려준다 */
     sheetUrl: (id) => {
       const link = (data.links || []).find((l) => l.id === id);

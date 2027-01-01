@@ -43,7 +43,7 @@
       if (fontsShown) loadFonts();
     }
     listPanel.classList.toggle('hidden', !state.socrates);
-    if (state.panel !== 'schedule') day = ''; // 일정은 열 때마다 오늘부터
+    if (state.panel !== 'schedule') { day = ''; allDues = false; } // 일정은 열 때마다 오늘부터
     if (state.socrates) renderList();
     else for (const node of [listPick, year]) node.classList.add('hidden');
     renderFont();
@@ -66,10 +66,12 @@
   let top = localStorage.getItem('sheets:top'); // 마지막에 본 맨 위 폴더와 폴더
   let folder = localStorage.getItem('sheets:folder');
   let day = '';
+  let allDues = false;
+  const DUES = 5; // 마감은 이만큼 먼저 보인다
 
   function renderList() {
     const s = state.socrates;
-    const key = JSON.stringify([state.panel, s, top, folder, day]);
+    const key = JSON.stringify([state.panel, s, top, folder, day, allDues]);
     if (key === listKey) return; // 그대로면 다시 그리지 않는다(보던 자리가 움직이지 않게)
     const moved = !listKey.startsWith(`["${state.panel}"`);
     listKey = key;
@@ -134,17 +136,33 @@
   }
   year.addEventListener('change', () => { keep('top', year.value); renderList(); });
 
+  /** 마감 모음: 오늘을 볼 때 맨 위에. 남은 날, 제목, 날짜 */
+  function dueRows(dues) {
+    if (!dues.length) return [];
+    const shown = allDues || dues.length <= DUES + 1 ? dues : dues.slice(0, DUES);
+    const rows = shown.map((d) => el('div', 'row due', el('b', '', d.left), el('span', 'text', d.title), el('span', 'more', d.date)));
+    if (shown.length < dues.length) {
+      const more = el('button', 'row due plus', el('b', '', `+${dues.length - shown.length}`));
+      more.type = 'button';
+      more.title = '마감 더 보기';
+      more.addEventListener('click', () => { allDues = true; renderList(); });
+      rows.push(more);
+    }
+    return [el('div', 'dues', ...rows)];
+  }
+
   /** 오늘부터 두 주. 날짜를 고르면 그날의 일정과 할 일만 나온다 */
-  function dayList(days) {
+  function dayList({ days, dues }) {
     const open = days.find((d) => d.date === day) || days[0];
+    const rows = open.items.map((item) => {
+      const dot = el('span', item.color ? 'dot' : 'dot todo');
+      if (item.color) dot.style.background = item.color;
+      return el('div', 'row', dot, el('span', 'text', item.title), ...(item.note ? [el('span', 'more', item.note)] : []));
+    });
     return {
       years: [],
       picks: days.map((d) => ({ cls: 'day' + (d.items.length ? ' has' : ''), face: [el('small', '', d.name), d.num, el('i')], on: d === open, pick: () => { day = d.date; } })),
-      rows: open.items.length ? open.items.map((item) => {
-        const dot = el('span', item.color ? 'dot' : 'dot todo');
-        if (item.color) dot.style.background = item.color;
-        return el('div', 'row', dot, el('span', 'text', item.title), ...(item.note ? [el('span', 'more', item.note)] : []));
-      }) : [note('일정 없음')],
+      rows: [...(open === days[0] ? dueRows(dues) : []), ...(rows.length ? rows : [note('일정 없음')])],
     };
   }
 

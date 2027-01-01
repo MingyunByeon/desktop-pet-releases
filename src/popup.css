@@ -2,7 +2,7 @@
  * 창 안의 모든 화면. 규칙은 이것뿐이다.
  *  - 글자: 이름 18, 본문 15, 덧붙임 12
  *  - 색: 캐릭터의 갈색 셋(--text, --muted, --pick). 일정 점만 캘린더 색
- *  - 모서리 12, 줄 높이 44, 아이콘 22에 선 1.6. 상자와 구분선은 두지 않는다
+ *  - 모서리 12, 줄 높이 44, 아이콘 22에 선 1.6. 상자는 두지 않고, 선은 마감과 오늘 사이에만 긋는다
  */
 :root {
   --chat-header: 96px; /* main.js HEADER_HEIGHT 와 같아야 한다 */
@@ -70,7 +70,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
 }
 
 /* 시트 · 일정 */
-.panel { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; outline: none; background: #ffffff; scrollbar-width: thin; scrollbar-color: #ddd3c9 transparent; }
+.panel { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; outline: none; background: #ffffff; scrollbar-width: none; }
 .note { margin: 0; padding: 4px 12px 8px; color: var(--muted); font-size: 12px; }
 .connect { display: flex; flex-direction: column; gap: 8px; max-width: 264px; margin: 64px auto 0; }
 .connect :is(.input, .note) { text-align: center; }
@@ -80,6 +80,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
 .row .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .row .todo { border: 1.6px solid var(--soft); }
 .row.none { color: var(--muted); }
+.dues { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--pick); }
+.due { min-height: 38px; }
+.due b { flex: none; width: 36px; font-size: 12px; white-space: nowrap; }
+.plus { color: var(--muted); cursor: pointer; }
 .sheet { cursor: pointer; }
 .sheet:hover { background: var(--pick); }
 .sheet svg { width: 16px; height: 16px; stroke: var(--soft); }

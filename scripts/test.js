@@ -55,7 +55,7 @@ const at = (n, time) => new Date(`${addDays(today, n)}T${time}:00`).toISOString(
 const SHEET = 'https://docs.google.com/spreadsheets/d/aaaaaaaaaaaaaaaaaaaaaaaa/edit';
 const soc = { on: true, net: true, challenge: '', calls: [], modified: '1', access: 'at1' };
 const DATA = {
-  settings: { calendarIds: ['work'] },
+  settings: { calendarIds: ['work'], periods: [{ no: 5, start: '13:40', end: '14:25' }] },
   students: [{ id: 's1', name: '가상하나' }],
   sheetFolders: [{ id: 'y26', name: '2026', order: 2 }, { id: 'y27', name: '2027', order: 1 }, { id: 'f2', name: '학교 업무', parentId: 'y27', order: 5 }, { id: 'f1', name: '개인', parentId: 'y27', order: 1 }, { id: 'f3', name: '지난 것', parentId: 'y26', order: 1 }, { id: 'fx', name: '지운 폴더', parentId: 'y27', order: 0, deleted: true }],
   sheetLinks: [{ id: 'l2', folderId: 'f2', title: '수행평가 <b>일정</b>', url: SHEET, order: 2 }, { id: 'l1', folderId: 'f2', title: '자리 배치표', url: SHEET, order: 1 }, { id: 'l3', folderId: 'f1', title: '독서 기록', url: SHEET, order: 1 }, { id: 'l4', folderId: 'f3', title: '이상한 주소', url: 'https://evil.example/spreadsheets/', order: 1 }],
@@ -68,7 +68,13 @@ const EVENTS = [
   { id: 'e3', summary: '신정', start: { date: today }, end: { date: addDays(today, 1) } },
   { id: 'e4', summary: '취소된 것', status: 'cancelled', start: { date: today }, end: { date: addDays(today, 1) } },
   { id: 'e5', summary: '연수', start: { dateTime: at(5, '09:00') }, end: { dateTime: at(5, '12:00') } },
+  { id: 'e6', summary: '~ 협의록 수합', start: { date: addDays(today, 6) }, end: { date: addDays(today, 7) } },
+  { id: 'e7', summary: '~ 지난 마감', start: { date: addDays(today, -2) }, end: { date: today } },
+  { id: 'e8', summary: '~평가 계획서', start: { date: addDays(today, -1) }, end: { date: addDays(today, 21) } },
 ];
+// 지금부터 7분 뒤와 9분 뒤의 일정. 자정 가까이에는 시험하지 않는다
+const soon = (n) => { const d = new Date(Date.now() + n * 60000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const nearMidnight = new Date().getHours() === 23 && new Date().getMinutes() > 35;
 app.whenReady().then(() => {
   if (process.platform === 'linux') safeStorage.setUsePlainTextEncryption(true);
   session.defaultSession.protocol.handle('https', async (req) => {
@@ -98,7 +104,8 @@ app.whenReady().then(async () => {
   const pet = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('캐릭터'));
   const stage = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('무대'));
   const fan = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('고르기'));
-  const pop = BrowserWindow.getAllWindows().find((w) => ![pet, stage, fan].includes(w));
+  const bubble2 = BrowserWindow.getAllWindows().find((w) => w.getTitle().includes('알림'));
+  const pop = BrowserWindow.getAllWindows().find((w) => ![pet, stage, fan, bubble2].includes(w));
   const run = (w, code) => w.webContents.executeJavaScript(code, true);
   const click = (id) => run(pop, `document.getElementById('${id}').click()`);
   const hidden = (id) => run(pop, `document.getElementById('${id}').classList.contains('hidden')`);
@@ -272,7 +279,7 @@ app.whenReady().then(async () => {
 
   // 로그인 창·바깥 주소
   const vjs = (c) => view().webContents.executeJavaScript(c, true);
-  const child = () => BrowserWindow.getAllWindows().find((w) => ![pet, pop, stage, fan].includes(w));
+  const child = () => BrowserWindow.getAllWindows().find((w) => ![pet, pop, stage, fan, bubble2].includes(w));
   const toast = () => run(pop, `document.getElementById('toast').classList.contains('hidden') ? '' : document.getElementById('toast').textContent`);
   await vjs(`window.open('https://accounts.google.com/x','_blank','width=400,height=500');1`); await wait(300);
   check('구글 로그인은 열지 않고 이메일로 안내', !child() && (await toast()).includes('이메일로 로그인') && !external.some((u) => u.includes('google')), external);
@@ -348,11 +355,13 @@ app.whenReady().then(async () => {
   check('이름을 누르면 그 시트가 브라우저로', external.length === opens + 1 && external.at(-1) === SHEET && !pop.isVisible(), external.at(-1));
   await press(); await wait(100); await choose('schedule'); await wait(500);
   const plan = await lines();
-  check('오늘의 일정과 할 일', plan.join('|') === '신정|종일|방학|종일|교과 협의회|15:30|안내문 회수|2일 지남|활동지 인쇄|평가 계획|' + plan[10] + '|책 반납' && /^\d+\/\d+ \(.\)$/.test(plan[10]), plan);
+  const md = (n) => { const [, m, d] = addDays(today, n).split('-').map(Number); return `${m}/${d}`; };
+  check('오늘의 일정과 할 일', plan.slice(0, 6).join('|') === `D-6|협의록 수합|${md(6)}|D-20|평가 계획서|${md(20)}` && plan.slice(6).join('|') === '신정|종일|방학|종일|교과 협의회|15:30|안내문 회수|2일 지남|활동지 인쇄|평가 계획|' + plan[16] + '|책 반납' && /^\d+\/\d+ \(.\)$/.test(plan[16]), plan);
   const days = await picks2();
-  check('두 주의 날짜 줄', days.length === 14 && days[0] === '*오늘' + Number(today.slice(8)) && (await run(pop, `[...document.querySelectorAll('#listPick button')].map((b, i) => (b.classList.contains('has') ? i : '')).join('')`)) === '015', days);
+  check('두 주의 날짜 줄', days.length === 14 && days[0] === '*오늘' + Number(today.slice(8)) && (await run(pop, `[...document.querySelectorAll('#listPick button')].map((b, i) => (b.classList.contains('has') ? i : '')).join('')`)) === '0156', days);
   await shot('schedule');
   await pickList(5); check('날짜를 고르면 그날만', (await lines()).join('|') === '연수|09:00' && (await picks2())[5].startsWith('*'), await lines());
+  await pickList(6); check('마감일에는 그날에도', (await lines()).join('|') === '협의록 수합|마감', await lines());
   await pickList(3); check('빈 날', (await lines()).join('|') === '일정 없음', await lines());
   await run(pop, `document.querySelectorAll('#listPick button')[13].focus()`); await pickList(13); await wait(500);
   check('끝 날짜를 고르면 줄이 따라옴', await run(pop, `(() => { const box = document.getElementById('listPick').getBoundingClientRect(), b = document.querySelectorAll('#listPick button')[13].getBoundingClientRect(); return b.right <= box.right + 1 && document.activeElement.getAttribute('aria-pressed') === 'true'; })()`));
@@ -424,6 +433,50 @@ app.whenReady().then(async () => {
   await click('tabDuet'); await viaMenu('글꼴'); await esc(); check('듀엣에서 열었으면 듀엣으로', view() === duetView && (await hidden('fontPanel')));
   await click('tabProject'); await wait(150); pop.webContents.focus(); await esc();
   check('대화 화면에서는 창이 닫히지 않고 쓰던 글 유지', (await home()) && (await typed(projectView)) === '프로젝트 쓰던 글');
+
+  // 일정 알림
+  {
+    const { titleTime, isPrivate, dueAlerts, bubblePlace } = require('../src/lib/alerts.js');
+    const periods = [{ no: 3, start: '11:05' }, { no: 5, start: '13:40' }];
+    const wrong = Object.entries({
+      '15:50 사정회 (정보실)': '15:50', '16시 퇴임식': '16:00', '1310 관리위원회': '13:10', '5교시 예방교육': '13:40', '3-4교시 행사': '11:05', '4시 30분 협의회': '16:30', '오전 9시 회의': '09:00',
+      '오후 12시 반 모임': '12:30', '12:30~13:20 연수': '12:30', '~ 16:30 제출': '16:30', '8시 등교 지도': '08:00', '2반 3시 청소': '15:00', '4시 반배정 회의': '16:00',
+      '방과후 수업': '', '1, 2학년 시험': '', '3시간 대여': '', '노트북 3시간 대여': '', '2027 학사 계획': '', '2030 교육': '', '1:1 상담': '', '7교시 행사': '', '1500 원 정산': '', '1200부 인쇄': '', '1/7 협의': '', '2시기 평가': '', '25:10 오류': '',
+    }).filter(([title, time]) => titleTime(title, periods) !== time).map(([title]) => [title, titleTime(title, periods)]);
+    check('제목의 시각은 분명할 때만 읽음', !wrong.length, wrong);
+    const day = '2027-01-04';
+    const plain = (title, start, allDay) => ({ id: title, title, start: allDay ? day : `${day}T${start}`, end: day, allDay });
+    const list = (m) => dueAlerts([plain('1310 위원회', '09:00'), plain('연수', '09:05'), plain('15:50 사정회', '', true), plain('종일 행사', '', true)], periods, day, m).map((a) => `${a.time} ${a.title} ${a.left}`).join();
+    check('10분 전부터 시작할 때까지만, 제목의 시각이 먼저', list(534) === '' && list(535) === '09:05 연수 10' && list(544) === '09:05 연수 1' && list(545) === '' && list(780) === '13:10 위원회 10' && list(945) === '15:50 사정회 5', [535, 780, 945].map(list));
+    check('이름이나 사정이 드러날 제목은 가림', ['방과후 김가나', '김가나 학생 확인', '학부모 상담', '박다라과 면담'].every(isPrivate) && !['15:50 사정회 (정보실)', '교과 협의회', '5교시 예방교육', '전입생 평가 안내', '유인물 등사'].some(isPrivate));
+    const area = { x: 0, y: 0, width: 1536, height: 816 }, size = { width: 292, height: 92 };
+    const spot = (x, y, avoid) => { const b = bubblePlace({ x, y, width: 108, height: 108 }, area, size, avoid); return [b.x, b.y].join(); };
+    check('말풍선 자리', spot(700, 500) === '608,404' && spot(1400, 500) === '1244,404' && spot(700, 10) === '404,18' && spot(700, 600, { x: 560, y: 150, width: 360, height: 440 }) === '404,608', [spot(700, 500), spot(1400, 500), spot(700, 10), spot(700, 600, { x: 560, y: 150, width: 360, height: 440 })]);
+  }
+  if (!nearMidnight) {
+    if (pop.isVisible()) { await press(); await press(); }
+    await wait(300);
+    const [a, b] = [soon(7), soon(9)];
+    EVENTS.push({ id: 'n1', summary: `${a} 사정회`, start: { date: today }, end: { date: addDays(today, 1) } }, { id: 'n2', summary: '학부모 상담', start: { dateTime: at(0, b) }, end: { dateTime: at(0, b) } });
+    await press(); await choose('sheets'); await wait(300); await submit('soc.example');
+    soc.challenge = new URL(external.at(-1)).searchParams.get('challenge');
+    await fetch(`http://127.0.0.1:${new URL(external.at(-1)).searchParams.get('pet')}/?code=${encodeURIComponent('good+code/1')}`); await wait(900);
+    const says = () => run(bubble2, `document.getElementById('list').innerText.split('\\n').map((l) => l.trim()).filter(Boolean).join('|')`);
+    const apart = (p, q) => p.x >= q.x + q.width || p.x + p.width <= q.x || p.y >= q.y + q.height || p.y + p.height <= q.y;
+    check('다가오는 일정을 말풍선으로', bubble2.isVisible() && new RegExp(`^${a} ?사정회\\|[67]분 뒤\\|${b} ?일정\\|[89]분 뒤 · 눌러서 보기$`).test((await says())), await says());
+    check('초점을 가져가지 않고 열린 창과 겹치지 않음', !bubble2.isFocusable() && apart(bubble2.getBounds(), pop.getBounds()), [bubble2.getBounds(), pop.getBounds()]);
+    if (process.env.SHOTS) fs.writeFileSync(path.join(process.env.SHOTS, 'bubble.png'), (await bubble2.webContents.capturePage()).toPNG());
+    await run(bubble2, `document.querySelectorAll('.open')[1].click()`); await wait(100);
+    check('누르면 가린 제목이 보임', (await says()).includes('학부모 상담') && bubble2.isVisible(), await says());
+    await press(); await wait(300); check('단추가 펼쳐지면 비켜 줌', fan.isVisible() && !bubble2.isVisible());
+    await press(); await wait(400); check('접으면 다시 보임', bubble2.isVisible());
+    await run(bubble2, `document.querySelectorAll('.close')[0].click()`); await wait(150);
+    check('닫으면 그 알림만 사라짐', bubble2.isVisible() && !(await says()).includes('사정회'), await says());
+    await run(bubble2, `document.querySelector('.open').click()`); await wait(400);
+    check('펼친 알림을 누르면 일정이 열림', !bubble2.isVisible() && pop.isVisible() && (await run(pop, `document.getElementById('title').textContent`)) === '일정');
+    await menu(); await wait(50); item(lastMenu, '일정 10분 전에 알리기').click(); await wait(50); check('알림을 끌 수 있음', readConfig().alerts === false);
+    await press(); await press(); await wait(300);
+  }
 
   // 펼칠 자리: 화면 어디에 두어도 모두 화면 안에 겹치지 않게
   {

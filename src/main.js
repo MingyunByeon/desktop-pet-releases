@@ -7,6 +7,7 @@
  *  - petWindow   : 누르기·끌기·우클릭을 받는 보이지 않는 창 (140x140, 항상 위)
  *  - stageWindow : 펫을 그리는 창. 백덤블링이 잘리지 않게 더 크고, 마우스는 모두 통과시켜 둘레를 가리지 않는다.
  *  - fanWindow   : 펫을 누르면 둘레로 펼쳐지는 단추들 (일정 · 시트 · Claude). 갈래를 오가는 길은 이것 하나뿐이다.
+ *  - bubbleWindow: 일정이 다가오면 펫 머리 위에 뜨는 말풍선
  *  - popupWindow : 고른 것 하나만 담는 프레임리스 창 (이름과 고르는 줄 + 아래에 목록이나 Claude 웹 뷰)
  *  - panes       : WebContentsView (partition: 'persist:claude') 둘. 프로젝트 대화와 듀엣을 따로 두어 오가도 그대로 남는다.
  *                  사용자가 내장 뷰의 실제 Claude 입력창에 입력하므로, 그 대화는 Claude 계정의 해당 프로젝트에
@@ -39,6 +40,7 @@ const { projectIdFromUrl } = require('./lib/projects');
 const { createSocrates } = require('./lib/socrates');
 const { createUpdater } = require('./lib/updater');
 const { fanLayout, fanSize } = require('./lib/fan');
+const { bubblePlace } = require('./lib/alerts');
 const { watchAnswers } = require('./lib/answers');
 const { MOTIONS } = require('./lib/motions');
 const { FONT_SCALES, cleanFont, fontCss, DEFAULT_THEME, isTheme, themeCss, themePage, themeMenu } = require('./lib/themes');
@@ -91,6 +93,10 @@ const POPUP_MIN_HEIGHT = 420;
 const POPUP_GAP = 10;
 const PANEL_SIZE = { width: 360, height: 420 }; // 시트와 일정은 작은 창으로 뜬다
 
+const BUBBLE = { width: 292, edge: 16, pad: 6, row: 48, max: 3 }; // bubble.css 와 같아야 함
+const ALERT_TICK = 15 * 1000;
+const REFRESH_MS = 10 * 60 * 1000; // 알림이 늦지 않게 일정을 이만큼마다 새로 받는다
+
 const HOTKEY = 'CommandOrControl+Shift+Space';
 const HOTKEY_LABEL = 'Ctrl+Shift+Space';
 
@@ -118,6 +124,10 @@ let popupWindow = null;
 /** @type {BrowserWindow | null} */
 let fanWindow = null;
 let fanOpen = false;
+/** @type {BrowserWindow | null} */
+let bubbleWindow = null;
+let alerts = []; // 지금 떠 있는 알림
+const closedAlerts = new Set(); // 눌렀거나 닫은 알림
 let fanClosedAt = 0;
 let fanTimer = null;
 let fanAtPress = false; // 펫을 누르기 시작할 때 펼쳐져 있었는지 (누르는 순간 초점을 잃어 먼저 닫힌다)
@@ -149,6 +159,7 @@ function defaultConfig() {
     version: 1,
     lastChat: 'project', // 마지막으로 본 대화: project | duet
     alwaysOnTop: true,
+    alerts: true, // 일정 10분 전에 알리기
     theme: DEFAULT_THEME,
     font: '', // 비어 있으면 기본 글꼴
     fontScale: 100,
@@ -168,6 +179,7 @@ function normalizeConfig(raw) {
 
   if (CHATS.includes(raw.lastChat)) base.lastChat = raw.lastChat;
   if (typeof raw.alwaysOnTop === 'boolean') base.alwaysOnTop = raw.alwaysOnTop;
+  if (typeof raw.alerts === 'boolean') base.alerts = raw.alerts;
   if (isTheme(raw.theme)) base.theme = raw.theme;
   base.font = cleanFont(raw.font);
   if (FONT_SCALES.includes(raw.fontScale)) base.fontScale = raw.fontScale;
@@ -325,6 +337,7 @@ function createPetWindow() {
   // 드래그로 움직인 위치를 기억 (move 는 이동 중 계속 발생하므로 디바운스)
   petWindow.on('move', () => {
     placeStage();
+    placeBubble();
     clearTimeout(petPosTimer);
     petPosTimer = setTimeout(savePetPosition, 500);
   });
@@ -545,6 +558,7 @@ function openFan() {
   petWindow.moveTop();
   stageWindow.moveTop();
   fanWindow.webContents.send('fan:event', { open: true, spots });
+  showAlerts();
   sendPetSettings();
 }
 
@@ -556,6 +570,7 @@ function closeFan(now = false) {
     fanWindow.webContents.send('fan:event', { open: false });
     clearTimeout(fanTimer);
     fanTimer = setTimeout(hideFan, FAN_CLOSE_MS);
+    setTimeout(showAlerts, FAN_CLOSE_MS);
     sendPetSettings();
   }
   if (now) hideFan();
@@ -570,6 +585,95 @@ function pickFromFan(id) {
   closeFan();
   if (id === 'claude') showChat(config.lastChat); // 마지막에 보던 쪽
   else if (PANELS.includes(id)) showPanel(id);
+}
+
+// ---------------------------------------------------------------------------
+// 일정 알림 말풍선 (bubbleWindow)
+// ---------------------------------------------------------------------------
+
+function createBubbleWindow() {
+  bubbleWindow = new BrowserWindow({
+    width: BUBBLE.width,
+    height: 92,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    focusable: false, // 쓰던 글이 끊기지 않게 초점을 가져가지 않는다
+    alwaysOnTop: true, // 다른 창에 가려지면 알림이 아니다
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    title: '클로드 펫 알림',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+  hardenLocalWindow(bubbleWindow);
+  bubbleWindow.loadFile(path.join(__dirname, 'bubble.html'));
+  bubbleWindow.webContents.on('did-finish-load', () => showAlerts());
+  bubbleWindow.on('close', (event) => {
+    if (!isQuitting) event.preventDefault();
+  });
+  bubbleWindow.on('closed', () => {
+    bubbleWindow = null;
+  });
+}
+
+function placeBubble() {
+  if (!alerts.length || !bubbleWindow || bubbleWindow.isDestroyed()) return;
+  const pet = getPetBounds();
+  const size = { width: BUBBLE.width, height: 2 * (BUBBLE.edge + BUBBLE.pad) + BUBBLE.row * alerts.length };
+  // 둘레 16은 그림자라 비어 있으므로 그만큼 펫에 붙인다
+  const near = { x: pet.x + BUBBLE.edge, y: pet.y + BUBBLE.edge, width: pet.width - 2 * BUBBLE.edge, height: pet.height - 2 * BUBBLE.edge };
+  bubbleWindow.setBounds(bubblePlace(near, screen.getDisplayMatching(pet).workArea, size, isPopupVisible() ? popupWindow.getBounds() : null));
+}
+
+/** 떠 있는 알림을 그린다. 단추가 펼쳐진 동안에는 자리를 비켜 준다 */
+function showAlerts() {
+  if (!bubbleWindow || bubbleWindow.isDestroyed()) return;
+  if (!alerts.length || fanOpen) {
+    bubbleWindow.hide();
+    return;
+  }
+  bubbleWindow.webContents.send('alerts:show', alerts);
+  placeBubble();
+  if (!bubbleWindow.isVisible()) bubbleWindow.showInactive();
+}
+
+/** 알릴 것이 생겼는지 본다 */
+function checkAlerts() {
+  const now = config.alerts ? socrates.alerts().filter((a) => !closedAlerts.has(a.id)).slice(0, BUBBLE.max) : [];
+  const fresh = now.some((a) => !alerts.some((b) => b.id === a.id));
+  if (!fresh && JSON.stringify(now) === JSON.stringify(alerts)) return;
+  alerts = now;
+  showAlerts();
+  if (fresh) tellPet({ type: 'react', id: 'glance' });
+}
+
+function closeAlert(id) {
+  closedAlerts.add(id);
+  checkAlerts();
+}
+
+function watchAlerts() {
+  let refreshedAt = Date.now();
+  setInterval(() => {
+    if (!petAway && Date.now() - refreshedAt >= REFRESH_MS) {
+      refreshedAt = Date.now();
+      socrates.refresh();
+    }
+    checkAlerts();
+  }, ALERT_TICK);
 }
 
 // ---------------------------------------------------------------------------
@@ -1079,6 +1183,7 @@ function showPopup() {
   if (panel) focusPanel();
   else focusView();
 
+  showAlerts();
   sendPetSettings();
   broadcastState();
   refreshTrayMenu();
@@ -1091,6 +1196,7 @@ function hidePopup() {
     savePopupSize();
     popupUsedAt = Date.now();
     popupWindow.hide();
+    placeBubble();
   }
   panel = '';
   // 숨긴 동안에는 뷰를 떼어 둔다. 다시 열 때 syncViewAttachment() 가 새로 붙여 그리기 문제를 막는다.
@@ -1154,6 +1260,7 @@ function startSocrates() {
       }
     },
     onChange: () => {
+      checkAlerts();
       if (isPopupVisible() && PANELS.includes(panel)) broadcastState();
     },
     onConnected: () => showPanel(PANELS.includes(panel) ? panel : 'sheets'),
@@ -1340,6 +1447,7 @@ function buildMenuTemplate() {
         },
       ],
     },
+    { label: '일정 10분 전에 알리기', type: 'checkbox', visible: socrates.account() !== null, checked: config.alerts, click: (item) => setAlerts(item.checked) },
     { label: '항상 위', type: 'checkbox', checked: !!config.alwaysOnTop, click: (item) => setAlwaysOnTop(item.checked) },
     {
       label: '윈도우 시작할 때 켜기',
@@ -1352,6 +1460,13 @@ function buildMenuTemplate() {
     { type: 'separator' },
     { label: '종료', click: () => quitApp() },
   ];
+}
+
+function setAlerts(value) {
+  config.alerts = value;
+  saveConfig();
+  checkAlerts();
+  refreshTrayMenu();
 }
 
 function setLevel(id) {
@@ -1568,6 +1683,13 @@ function registerIpc() {
   ipcMain.on('fan:pick', (_event, id) => fanOpen && pickFromFan(id));
   ipcMain.on('fan:close', () => closeFan());
 
+  // --- 일정 알림 ---
+  ipcMain.on('alerts:open', (_event, id) => {
+    closeAlert(String(id));
+    showPanel('schedule');
+  });
+  ipcMain.on('alerts:close', (_event, id) => closeAlert(String(id)));
+
   // --- 글꼴 ---
   ipcMain.handle('fonts:list', () => listFonts().catch(() => []));
   ipcMain.handle('fonts:set', (_event, payload) => setFont(payload));
@@ -1652,6 +1774,7 @@ function init() {
   createPetWindow();
   createPopupWindow();
   createFanWindow();
+  createBubbleWindow();
   configureClaude();
   setTimeout(() => {
     ensureViewLoaded();
@@ -1662,6 +1785,7 @@ function init() {
   registerShortcuts();
   watchAway();
   watchCursor();
+  watchAlerts();
   startUpdater();
 
   // 모니터를 빼거나 해상도를 바꿔 펫이 화면 밖에 남으면 제자리로 데려온다
