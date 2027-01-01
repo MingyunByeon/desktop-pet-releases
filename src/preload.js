@@ -11,12 +11,6 @@ const api = {
   // ---- 공통 상태 ----
   getState: () => ipcRenderer.invoke('app:get-state'),
 
-  // ---- 프로젝트 관리 ----
-  addProject: (payload) => ipcRenderer.invoke('projects:add', payload),
-  updateProject: (payload) => ipcRenderer.invoke('projects:update', payload),
-  removeProject: (id) => ipcRenderer.invoke('projects:remove', { id }),
-  selectProject: (id) => ipcRenderer.invoke('projects:select', { id }),
-
   // ---- 프로젝트 / 듀엣 ----
   showChat: (chat) => ipcRenderer.invoke('chat:show', chat),
 
@@ -25,11 +19,8 @@ const api = {
   fanClose: () => ipcRenderer.send('fan:close'),
   onFan: (callback) => ipcRenderer.on('fan:event', (_event, message) => callback(message)),
 
-  // ---- 드로어 ----
-  openDrawer: () => ipcRenderer.invoke('drawer:open'),
-  closeDrawer: () => ipcRenderer.invoke('drawer:close'),
-
   // ---- 글꼴 ----
+  closeFonts: () => ipcRenderer.invoke('fonts:close'),
   listFonts: () => ipcRenderer.invoke('fonts:list'),
   setFont: (payload) => ipcRenderer.invoke('fonts:set', payload),
 

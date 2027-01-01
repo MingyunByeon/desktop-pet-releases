@@ -9,14 +9,13 @@ const os = require('os');
 const path = require('path');
 
 const A = '12345678-1234-4abc-9def-123456789abc';
-const B = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const CHAT = 'https://claude.ai/chat/99999999-1111-4222-8333-444444444444';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-test-'));
 app.setPath('userData', dir);
 // 시험하는 PC 의 '애니메이션 효과' 설정과 상관없이 같은 결과가 나오게 한다
 app.commandLine.appendSwitch(process.env.STILL ? 'force-prefers-reduced-motion' : 'force-prefers-no-reduced-motion');
-// 1.2.0 을 쓰던 사람이 새 판으로 바꾼 경우: 동작·캐릭터 설정이 없는 옛 설정 파일
-const OLD = { version: 1, projects: [], lastSelectedProjectId: null, alwaysOnTop: true, theme: 'white', font: '', fontScale: 100, characterImage: null, petPosition: { x: 500, y: 400 }, popupSize: { width: 480, height: 680 } };
+// 프로젝트를 등록해 쓰던 사람이 새 판으로 바꾼 경우: 이제 쓰지 않는 목록이 남아 있는 옛 설정 파일
+const OLD = { version: 1, projects: [{ id: A, name: '예시 프로젝트', url: 'https://claude.ai/project/' + A }], lastSelectedProjectId: A, alwaysOnTop: true, theme: 'white', font: '', fontScale: 100, characterImage: null, petPosition: { x: 500, y: 400 }, popupSize: { width: 480, height: 680 } };
 fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(OLD));
 const readConfig = () => JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,47 +104,24 @@ app.whenReady().then(async () => {
   check('소크라테스 동작 수', picks === 12, picks);
   await wait(2500);
 
-  // 처음 실행: 관리 화면 대신 클로드 프로젝트 목록
+  // 처음 열기
   check('켜 두면 누르기 전에 미리 불러 둠', loads[0] === 'https://claude.ai/new', loads);
   const t0 = Date.now(); await toggle(); while (!pop.isVisible()) await wait(5);
   check('누르면 바로 뜸', Date.now() - t0 < 400 && view() && !view().webContents.isLoading(), Date.now() - t0);
   await wait(300);
-  const foot = await run(pop, `(()=>{const r=document.getElementById('projectSelect').getBoundingClientRect();return [r.left,innerHeight-r.bottom]})()`);
-  const vb = view().getBounds();
-  check('프로젝트 고르기가 왼쪽 아래에 있고 대화가 가리지 않음', foot[0] < 20 && foot[1] < 12 && vb.y === 36 && Math.abs(vb.y + vb.height + 44 - pop.getContentSize()[1]) <= 1, [foot, vb]);
-  check('처음 열면 바로 새 대화', view() && view().webContents.getURL() === 'https://claude.ai/new', view() && view().webContents.getURL());
-  check('프로젝트가 아니면 + 숨김', await hidden('btnSave'));
-  await view().webContents.loadURL(`https://claude.ai/project/${A}`); await wait(400);
-  check('프로젝트를 열면 + 보임', !(await hidden('btnSave')));
-  await click('btnSave'); await wait(400);
-  check('+ 한 번으로 저장', readConfig().projects[0]?.id === A && readConfig().projects[0].name === '예시 프로젝트', readConfig().projects);
-  check('저장 뒤 + 숨김', await hidden('btnSave'));
-
-  // 관리 화면
-  await run(pop, `s=document.getElementById('projectSelect');s.value='__manage__';s.dispatchEvent(new Event('change'))`); await wait(300);
-  check('관리 화면이 보이고 클로드 화면은 내려감', !(await hidden('drawer')) && !view());
-  const submit = (name, url) => run(pop, `document.getElementById('formName').value=${JSON.stringify(name)};document.getElementById('formUrl').value=${JSON.stringify(url)};document.getElementById('projectForm').requestSubmit()`);
-  await submit('나쁜 주소', 'https://example.com/project/' + B); await wait(200);
-  check('다른 사이트 주소는 거절하고 빨간 테두리', readConfig().projects.length === 1 && (await run(pop, `document.getElementById('formUrl').classList.contains('bad')`)));
-  await submit('두 번째 프로젝트', B); await wait(500);
-  check('주소로 추가하면 바로 열림', readConfig().projects.length === 2 && view().webContents.getURL().endsWith(B));
-  await run(pop, 'claudePet.openDrawer()'); await wait(200);
-  await run(pop, `document.querySelectorAll('.edit')[1].click()`);
-  await run(pop, `document.getElementById('formName').value='쓰는 중'`);
-  pop.webContents.send('state:changed', await run(pop, 'claudePet.getState()')); await wait(100);
-  check('고치는 중 화면이 바뀌어도 글이 남음', (await run(pop, `document.getElementById('formName').value`)) === '쓰는 중');
-  await run(pop, `document.getElementById('projectForm').requestSubmit()`); await wait(200);
-  check('이름 고치기', readConfig().projects[1].name === '쓰는 중');
-  await run(pop, `window.confirm=()=>true;document.querySelectorAll('.del')[1].click()`); await wait(200);
-  check('목록에서 빼기', readConfig().projects.length === 1);
-  await submit('두 번째 프로젝트', B); await wait(400);
-
-  // 왼쪽 아래에서 고르기
-  const pick = (v) => run(pop, `s=document.getElementById('projectSelect');s.value='${v}';s.dispatchEvent(new Event('change'))`);
-  check('고르기에 설정한 프로젝트가 모두 있음', (await run(pop, `[...document.getElementById('projectSelect').options].map(o=>o.textContent).join()`)) === '예시 프로젝트,두 번째 프로젝트,프로젝트 없이,프로젝트 추가·관리', await run(pop, `[...document.getElementById('projectSelect').options].map(o=>o.textContent).join()`));
-  await pick(A); await wait(400); check('고르면 그 프로젝트로', view().webContents.getURL().endsWith(A) && readConfig().lastSelectedProjectId === A);
-  await pick(''); await wait(400); check('프로젝트 없이를 고르면 보통 대화', view().webContents.getURL() === 'https://claude.ai/new' && readConfig().lastSelectedProjectId === null);
-  await pick(B); await wait(400); check('다시 프로젝트로', view().webContents.getURL().endsWith(B));
+  const full = () => { const b = view().getBounds(); return b.y === 36 && Math.abs(b.y + b.height - pop.getContentSize()[1]) <= 1; };
+  check('대화가 아래 끝까지 참', full(), view().getBounds());
+  check('프로젝트를 등록해 두었던 사람도 새 대화로 열림', view().webContents.getURL() === 'https://claude.ai/new', view().webContents.getURL());
+  const gone = await run(pop, `document.querySelectorAll('select, form, footer, #btnSave').length`);
+  await click('btnMore'); await wait(100);
+  check('프로젝트 선택 칸과 관리 화면이 없음', gone === 0 && !item(lastMenu, '프로젝트 관리'), gone);
+  check('프로젝트 화면이 아니면 앱에서 열기를 감춤', !item(lastMenu, '클로드 앱에서 열기').visible);
+  item(lastMenu, '클로드 프로젝트 목록').click(); await wait(400);
+  check('클로드 프로젝트 목록', view().webContents.getURL() === 'https://claude.ai/projects');
+  await view().webContents.loadURL(`https://claude.ai/project/${A}`); await wait(200); await click('btnMore'); await wait(50); item(lastMenu, '클로드 앱에서 열기').click(); await wait(100);
+  check('프로젝트 화면에서는 클로드 앱 링크', external.at(-1) === `claude://claude.ai/project/${A}`, external.at(-1));
+  await click('btnMore'); await wait(50); item(lastMenu, '새 대화').click(); await wait(400);
+  check('새 대화', view().webContents.getURL() === 'https://claude.ai/new');
 
   // 대화 유지
   await view().webContents.loadURL(CHAT);
@@ -196,7 +172,6 @@ app.whenReady().then(async () => {
   check('답변 글자는 한 번만 커짐', (await style('.prose', 'zoom')) === '1.2' && (await style('.standard-markdown', 'zoom')) === '1' && (await style('[data-testid="assistant-message"]', 'zoom')) === '1');
   check('새 화면의 코드와 아이콘은 그대로', (await style('.prose code', 'fontFamily')).startsWith('D2Coding') && (await style('[data-cds="Icon"]', 'fontFamily')).startsWith('Anthropicons'));
   check('내 말풍선 글자도 한 번만 커짐', (await style(inner, 'zoom')) === '1.2' && (await style(bubble, 'zoom')) === '1');
-  check('위쪽 줄 글꼴이 바뀜', (await run(pop, `getComputedStyle(document.getElementById('projectSelect')).fontFamily`)).startsWith(`"${family}"`));
   check('코드는 고정폭', (await style('.font-claude-response code', 'fontFamily')).startsWith('D2Coding'), await style('.font-claude-response code', 'fontFamily'));
   await run(pop, `claudePet.setFont({font:'x"}body{display:none} \\\\',scale:999})`); await wait(200);
   check('이상한 글꼴 이름은 걸러 냄', (await style('body', 'display')) !== 'none' && !/["{}\\]/.test(readConfig().font) && readConfig().fontScale === 120, readConfig());
@@ -218,14 +193,12 @@ app.whenReady().then(async () => {
   check('빈 창이 다른 사이트로 가면 닫고 브라우저로', !child() && external.includes('https://evil.example/'), external);
   await vjs(`location.href='https://evil.example/x';1`); await wait(400);
   check('클로드 화면은 다른 사이트로 가지 않음', view().webContents.getURL() === CHAT);
-  await click('btnMore'); await wait(100); item(lastMenu, '클로드 앱에서 열기').click(); await wait(100);
-  check('클로드 앱 링크', external.at(-1) === `claude://claude.ai/project/${B}`, external.at(-1));
 
   // 인터넷이 끊긴 경우
   online = false; view().webContents.reload(); await wait(700);
   check('안 열리면 알림', !(await hidden('toast')));
   online = true; await run(pop, 'claudePet.hidePopup()'); await toggle(); await wait(700);
-  check('다시 누르면 새로 불러옴', view().webContents.getURL().endsWith(B) && (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)', view().webContents.getURL());
+  check('다시 누르면 보던 대화를 새로 불러옴', view().webContents.getURL() === CHAT && (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)', view().webContents.getURL());
 
   // 펼쳐지는 단추
   await run(pop, 'claudePet.hidePopup()'); await wait(200);
@@ -270,12 +243,12 @@ app.whenReady().then(async () => {
   const duetView = view();
   check('위쪽 줄에서 듀엣으로', duetView !== projectView && duetView.webContents.getURL() === DUET && readConfig().lastChat === 'duet', duetView.webContents.getURL());
   check('같은 로그인을 씀', duetView.webContents.session === projectView.webContents.session);
-  check('듀엣에서는 아래쪽 줄이 없고 끝까지 참', (await hidden('footer')) && Math.abs(duetView.getBounds().y + duetView.getBounds().height - pop.getContentSize()[1]) <= 1, duetView.getBounds());
+  check('듀엣도 아래 끝까지 참', full(), duetView.getBounds());
   check('듀엣에도 디자인 적용', (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)');
   await click('btnMore'); await wait(50); check('듀엣에서는 앱에서 열기를 감춤', !item(lastMenu, '클로드 앱에서 열기').visible);
   await typed(duetView, '듀엣 쓰던 글');
   await click('tabProject'); await wait(200);
-  check('프로젝트로 돌아와도 대화와 쓰던 글 유지', view() === projectView && projectView.webContents.getURL() === projectUrlNow && (await typed(projectView)) === '프로젝트 쓰던 글' && !(await hidden('footer')));
+  check('프로젝트로 돌아와도 대화와 쓰던 글 유지', view() === projectView && projectView.webContents.getURL() === projectUrlNow && (await typed(projectView)) === '프로젝트 쓰던 글');
   await press(); await wait(200); check('대화창이 열려 있을 때 펫을 누르면 닫힘', !pop.isVisible() && !fan.isVisible());
   await press(); await choose('duet'); await wait(300);
   check('펼친 단추에서 듀엣, 쓰던 글 유지', pop.isVisible() && view() === duetView && (await typed(duetView)) === '듀엣 쓰던 글' && loads.filter((u) => u === DUET).length === 1, loads.slice(-4));
@@ -285,12 +258,23 @@ app.whenReady().then(async () => {
   check('로그인을 마치면 듀엣으로', duetView.webContents.getURL() === DUET, duetView.webContents.getURL());
   await duetView.webContents.loadURL(CHAT); await wait(300); check('듀엣에서 연 다른 화면은 그대로 보임', duetView.webContents.getURL() === CHAT);
   await click('tabDuet'); await wait(400); check('듀엣을 다시 누르면 듀엣으로', duetView.webContents.getURL() === DUET);
-  await click('btnMore'); await wait(50); item(lastMenu, '프로젝트 관리').click(); await wait(200);
-  check('프로젝트 관리는 프로젝트 쪽에서', readConfig().lastChat === 'project' && !(await hidden('drawer')) && !view());
-  await click('tabDuet'); await wait(200); check('관리 화면에서 바로 듀엣으로', view() === duetView && (await hidden('drawer')));
+  await click('btnMore'); await wait(50); item(lastMenu, '글꼴').click(); await wait(200); await click('tabProject'); await wait(200);
+  check('글꼴 화면에서 바로 프로젝트로', view() === projectView && (await hidden('fontPanel'))); await click('tabDuet'); await wait(200);
   online = false; duetView.webContents.reload(); await wait(500); check('듀엣이 안 열리면 알림', !(await hidden('toast'))); online = true;
   await click('tabProject'); await click('tabDuet'); await wait(500); check('다시 고르면 새로 불러옴', duetView.webContents.getURL() === DUET && (await hidden('toast')));
   await click('tabProject'); await wait(200);
+
+  // Esc 는 언제나 대화 화면으로
+  const esc = async () => { pop.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); pop.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await wait(250); };
+  const home = async () => pop.isVisible() && view() === projectView && (await hidden('fontPanel')) && projectView.webContents.isFocused();
+  const viaMenu = async (l) => { await click('btnMore'); await wait(50); item(lastMenu, l).click(); await wait(300); };
+  await viaMenu('글꼴'); check('글꼴 화면을 열면 글쇠를 받음', pop.webContents.isFocused() && !view());
+  await esc(); check('글꼴 화면에서 Esc 로 대화 화면', await home());
+  await viaMenu('글꼴'); await run(pop, `document.getElementById('fontSearch').focus();document.getElementById('fontSearch').value='나눔'`); await esc();
+  check('글꼴을 찾던 중에도 한 번에 대화 화면', await home());
+  await click('tabDuet'); await viaMenu('글꼴'); await esc(); check('듀엣에서 열었으면 듀엣으로', view() === duetView && (await hidden('fontPanel')));
+  await click('tabProject'); await wait(150); pop.webContents.focus(); await esc();
+  check('대화 화면에서는 창이 닫히지 않고 쓰던 글 유지', (await home()) && (await typed(projectView)) === '프로젝트 쓰던 글');
 
   // 펼칠 자리: 화면 어디에 두어도 모두 화면 안에 겹치지 않게
   {
@@ -332,7 +316,6 @@ app.whenReady().then(async () => {
     }
     await toggle(); await wait(300);
     const names = { white: '하양', talk: '메신저', mint: '민트', none: '클로드 원래 화면' };
-    await run(pop, `claudePet.updateProject({id:'${A}',name:'예시 프로젝트',urlOrId:'${A}'}).then(()=>claudePet.selectProject('${A}'))`); await wait(800);
     pop.setPosition(60, 60);
     const save = async (n) => {
       await wait(700);
@@ -347,7 +330,6 @@ app.whenReady().then(async () => {
     await click('btnMore'); await wait(100); item(lastMenu, '채팅창 디자인', '하양').click();
     await run(pop, `claudePet.setFont({font:'Nanum Pen Script',scale:130})`); await save('pen');
     await run(pop, `claudePet.setFont({font:'',scale:100})`);
-    await run(pop, 'claudePet.openDrawer()'); await save('manage');
   }
   console.log(failed ? `실패 ${failed}개` : '모두 통과');
   app.exit(failed ? 1 : 0);
