@@ -4,6 +4,7 @@
  * pet.js — 펫의 마우스를 받는 창. 그림은 같은 자리의 stage.html 창이 그린다.
  *  - 클릭(짧게 누름) → 둘레에 단추 펼치기. 대화창이 열려 있으면 닫기
  *  - 드래그(6px 이상 이동) → IPC 로 창 이동 (드래그가 끝나도 아무것도 열지 않음)
+ *  - 누르지 않고 좌우로 문지르기 → 쓰다듬기
  *  - 우클릭 → 컨텍스트 메뉴
  */
 
@@ -90,6 +91,31 @@
       pendingY = 0;
     }
   });
+
+  // 쓰다듬기: 누르지 않고 펫 위에서 좌우로 왔다 갔다
+  let strokeX = null;
+  let strokeDir = 0;
+  let strokeRun = 0;
+  let turns = [];
+  pet.addEventListener('pointermove', (event) => {
+    if (pointerDown) return void (turns = []);
+    const dx = strokeX === null ? 0 : event.screenX - strokeX;
+    strokeX = event.screenX;
+    const dir = Math.sign(dx);
+    if (!dir) return;
+    if (dir === strokeDir) strokeRun += Math.abs(dx);
+    else {
+      if (strokeRun >= 14) turns.push(event.timeStamp);
+      strokeDir = dir;
+      strokeRun = Math.abs(dx);
+    }
+    turns = turns.filter((t) => event.timeStamp - t < 1300);
+    if (turns.length >= 3) {
+      turns = turns.slice(-2);
+      api.petStroke();
+    }
+  });
+  pet.addEventListener('pointerleave', () => { strokeX = null; strokeDir = strokeRun = 0; turns = []; });
 
   pet.addEventListener('pointerenter', () => { if (!pointerDown) api.petHover(); });
   pet.addEventListener('pointerup', (event) => endPointer(event));

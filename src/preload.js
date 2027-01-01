@@ -39,6 +39,7 @@ const api = {
   petClick: () => ipcRenderer.send('pet:click'),
   petDragStart: () => ipcRenderer.send('pet:drag-start'),
   petDragStep: (dx, dy) => ipcRenderer.send('pet:drag-step', { dx, dy }),
+  petStroke: () => ipcRenderer.send('pet:stroke'),
   petHover: () => ipcRenderer.send('pet:hover'),
   petDrop: () => ipcRenderer.send('pet:drop'),
   petContextMenu: () => ipcRenderer.send('pet:context-menu'),

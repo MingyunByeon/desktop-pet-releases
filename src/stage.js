@@ -45,6 +45,9 @@
   const BOOK = '<g class="book"><path d="M46 103 Q58 99 70 104 Q82 99 94 103 V121 Q82 117 70 122 Q58 117 46 121 Z" fill="#d9776a" stroke="#7a4f46" stroke-width="2.4" stroke-linejoin="round"/><path d="M49.5 101 Q60 97.4 70 102 Q80 97.4 90.5 101 V117 Q80 113.6 70 118 Q60 113.6 49.5 117 Z" fill="#fffaf0" stroke="#7a4f46" stroke-width="1.8"/><path d="M70 102 V118 M54.5 105 q5 -1.6 10 .8 M54.5 110 q5 -1.6 10 .8 M85.5 105 q-5 -1.6 -10 .8 M85.5 110 q-5 -1.6 -10 .8" fill="none" stroke="#c9b9a6" stroke-width="1.6" stroke-linecap="round"/></g>';
   const WATCH = '<g class="watch"><path d="M0 0 q14 14 24 6" fill="none" stroke="#d9a53a" stroke-width="2" stroke-linecap="round"/><circle cx="-6" cy="-6" r="9.4" fill="#f2c14e" stroke="#6e5446" stroke-width="2.4"/><circle cx="-6" cy="-6" r="6" fill="#fff"/><path d="M-6 -9.6 V-6 L-3.2 -4.4" fill="none" stroke="#6e5446" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>';
 
+  const CUP = '<g class="cup"><path d="M-17 -15 q-3 -4 0 -8 M-9 -15 q3 -4 0 -8" fill="none" stroke="#b4c0cc" stroke-width="2.2" stroke-linecap="round"/><path d="M-24 -10 H-3 V1 q0 9 -10.5 9 q-10.5 0 -10.5 -9 Z" fill="#fffdf8" stroke="#6e5446" stroke-width="2.4" stroke-linejoin="round"/><path d="M-23 -4 H-4" stroke="#9fc3b0" stroke-width="2.6"/></g>';
+  const PEN = '<g class="pen"><path d="M-6 10 L3 -5" stroke="#6e5446" stroke-width="2.6" stroke-linecap="round"/><path d="M2 -3 Q3 -21 17 -30 Q21 -14 6 -2 Z" fill="#dbe7f6" stroke="#6e5446" stroke-width="2.2" stroke-linejoin="round"/><path d="M4 -5 Q9 -16 14 -23" fill="none" stroke="#9fb6d3" stroke-width="1.6" stroke-linecap="round"/></g>';
+
   function setCharacter(payload) {
     const isImage = payload && payload.type === 'image';
     char = isImage ? { svg: '', sign: '', arm: null, only: [] } : CHARACTERS[payload && payload.id] || CHARACTERS.socrates;
@@ -58,11 +61,11 @@
       upper.append(img);
       box.append(upper);
     }
-    if (char.arm) box.querySelector('.upper').insertAdjacentHTML('beforeend', BOOK + WATCH + armSvg('L') + armSvg('R'));
+    if (char.arm) box.querySelector('.upper').insertAdjacentHTML('beforeend', BOOK + WATCH + CUP + PEN + armSvg('L') + armSvg('R'));
     written.clear();
     const q = (sel, from = box) => from.querySelector(sel);
     part = {
-      upper: q('.upper'), head: q('.head'), footL: q('.footL'), footR: q('.footR'), tail: q('.tail'), look: q('.look'), brow: q('.brow'), sign: q('.sign'), book: q('.book'), watch: q('.watch'),
+      upper: q('.upper'), head: q('.head'), footL: q('.footL'), footR: q('.footR'), tail: q('.tail'), look: q('.look'), brow: q('.brow'), sign: q('.sign'), book: q('.book'), watch: q('.watch'), cup: q('.cup'), pen: q('.pen'),
       open: q('.eyes-open'), eyes: [...box.querySelectorAll('.eye')], joy: q('.eyes-joy'), shut: q('.eyes-shut'), mouth: q('.mouth-open'), smile: q('.mouth-line'), mouthS: q('.mouth-s'),
       arm: char.arm ? Object.fromEntries(['L', 'R'].map((s) => { const g = q('.arm' + s); return [s, { a1: q('.a1', g), a2: q('.a2', g), cuff: q('.cuff', g), hand: q('.hand', g), f1: q('.f1', g), f2: q('.f2', g) }]; })) : null,
     };
@@ -134,6 +137,10 @@
       pop(part.book, p.book, 70, 112);
       show(part.watch, p.watch * 3);
       place(part.watch, p.Lx, p.Ly, Math.max(0.01, p.watch));
+      show(part.cup, p.cup * 3);
+      place(part.cup, p.Rx, p.Ry, Math.max(0.01, p.cup));
+      show(part.pen, p.pen * 3);
+      place(part.pen, p.Rx, p.Ry, Math.max(0.01, p.pen));
     }
 
     // 곁들이는 그림
@@ -156,6 +163,12 @@
     });
     show($('dust'), p.dust > 0 && p.dust < 1 ? 1 - p.dust : 0);
     [...$('dust').children].forEach((c, i) => place(c, p.x + 70 + [-30, -38, 30, 38][i] * (0.75 + 0.55 * p.dust), 126 - [2, 9, 2, 9][i] * p.dust * 1.4, 0.5 + p.dust));
+    show($('heart'), p.heart > 0 ? 1 : 0);
+    if (p.heart > 0) [...$('heart').children].forEach((c, i) => {
+      const u = (T / 1300 + i / 3) % 1;
+      place(c, [24, 118, 104][i] + 6 * Math.sin(u * 6 + i), 24 - 44 * u, 0.6 + 0.5 * u, [-12, 10, 0][i]);
+      show(c, p.heart * Math.min(1, u * 5) * Math.min(1, (1 - u) * 3));
+    });
     show($('note'), p.note > 0 ? 1 : 0);
     if (p.note > 0) [...$('note').children].forEach((c, i) => {
       const u = (T / 1500 + i / 2) % 1;
@@ -170,6 +183,9 @@
   let level = 'normal';
   let chatOpen = false; // 대화창이 열려 있으면 얌전히
   let away = false; // 자리를 비움
+  let busy = false; // 사용자가 한참 일하는 중이면 함께 읽고 적는다
+  let waiting = false; // 클로드가 답하는 중
+  const gaze = { x: 0, y: 0, tx: 0, ty: 0, until: 0 }; // 쉬는 동안 눈이 마우스를 따라간다
   let headroom = 999; // 펫 위로 남은 화면 높이
 
   let current = { ...REST };
@@ -196,7 +212,7 @@
     const quietOnly = level === 'calm' || chatOpen;
     const idle = now - lastTouch;
     const pool = Object.keys(MOTIONS).filter((id) => canPlay(id) && !recent.includes(id) && (!quietOnly || MOTIONS[id].quiet) && !(MOTIONS[id].high && headroom < 60) && !(chatOpen && id === 'nap'));
-    const weight = (id) => (id === 'nap' ? (idle > 600000 ? 6 : idle > 90000 ? 1 : 0) : id === 'backflip' ? 1.4 : char.only.includes(id) ? 2 : id === 'wave' ? 0.6 : 1);
+    const weight = (id) => (id === 'nap' ? (idle > 600000 ? 6 : idle > 90000 ? 1 : 0) : id === 'backflip' ? 1.4 : busy && (id === 'write' || id === 'read') ? 4 : id === 'write' ? 0.5 : char.only.includes(id) ? 2 : id === 'wave' ? 0.6 : 1);
     let at = Math.random() * pool.reduce((s, id) => s + weight(id), 0);
     for (const id of pool) { at -= weight(id); if (at <= 0) return id; }
     return pool[0];
@@ -227,6 +243,7 @@
       if (t >= m.d) {
         motion = null;
         schedule(now);
+        if (waiting) play('wait', now); // 다른 반응을 마쳤으면 다시 기다린다
       } else {
         pose = sample(m.id, t, mirrored);
         const into = (now - start) / 170;
@@ -243,6 +260,18 @@
       pose.x += -Math.sin((swing * Math.PI) / 180) * -50 * 0.6;
       pose.fl += 3 + 3 * Math.sin(now / 110);
       pose.fr += 3 - 3 * Math.sin(now / 110);
+    }
+    if (motion && motion.m.id === 'wait') { // 생각하며 고개를 갸웃갸웃
+      const s = Math.sin((now - motion.start) / 900) * Math.min(1, (now - motion.start) / 900);
+      pose.hr -= 6 * s;
+      pose.lx *= 1 - 0.9 * Math.abs(s);
+    }
+    gaze.x += (gaze.tx - gaze.x) * 0.35;
+    gaze.y += (gaze.ty - gaze.y) * 0.35;
+    if (!motion) {
+      pose.lx += gaze.x;
+      pose.ly += gaze.y;
+      pose.hr += gaze.x * 0.8;
     }
     if (!still.matches) { // 숨쉬기
       const slow = asleep() ? 2100 : 1500;
@@ -268,6 +297,7 @@
       }
       return motion.m.fps === 60 || now - motion.start < 200 ? 16 : 33;
     }
+    if (now < gaze.until) return 33;
     if (still.matches) return Math.max(40, Math.min(blinkAt - now, nextAt - now, 1000));
     if (now >= blinkAt - 5 && now < blinkAt + 160) return 33;
     return Math.max(16, Math.min(level === 'calm' ? 200 : 125, blinkAt - now));
@@ -294,6 +324,23 @@
       if (asleep()) react('wake');
       else if (!motion) react('hi');
     },
+    stroke: () => { lastTouch = performance.now(); if (!motion || motion.m.id !== 'stroke' || performance.now() - motion.start > 1300) react('stroke'); },
+    look: ({ x, y }) => {
+      if (still.matches) return;
+      gaze.tx = x * 3;
+      gaze.ty = y * 2.4;
+      gaze.until = performance.now() + 450;
+      if (!motion) run();
+    },
+    // 클로드가 답하는 동안 생각하고, 다 되면 알려 준다
+    claude: ({ state }) => {
+      waiting = state === 'busy';
+      if (still.matches || (motion && motion.m.id === 'held')) return;
+      if (waiting) play('wait');
+      else if (state === 'done') play('idea');
+      else if (motion && motion.m.id === 'wait') play('hi');
+    },
+    react: ({ id }) => { if ((char.arm || !MOTIONS[id].hands) && !asleep()) react(id); },
     click: () => { lastTouch = performance.now(); react(asleep() ? 'wake' : 'press'); },
     drag: ({ dx }) => {
       lastTouch = performance.now();
@@ -306,11 +353,12 @@
     settings: (s) => {
       if (LEVELS[s.level] && s.level !== level) { level = s.level; schedule(performance.now(), true); }
       if (typeof s.chatOpen === 'boolean') chatOpen = s.chatOpen;
+      if (typeof s.busy === 'boolean') busy = s.busy;
       if (Number.isFinite(s.headroom)) headroom = s.headroom;
       if (typeof s.away === 'boolean' && s.away !== away) {
         away = s.away;
         if (still.matches) return;
-        if (away) { if (!asleep()) play('nap'); else motion.stretch = Infinity; } else if (asleep()) play('wake');
+        if (away) { if (!asleep()) play('nap'); else motion.stretch = Infinity; } else play(char.arm && !asleep() ? 'wave' : 'wake');
       }
     },
   };
@@ -328,5 +376,5 @@
     api.onCharacterChanged((c) => { setCharacter(c); react(char.arm ? 'wave' : 'hi'); });
   }
   // 시험과 미리보기 그림용: 원하는 순간의 그림을 그대로 그린다
-  window.petStage = { setCharacter, draw, sample, mix, canPlay, MOTIONS, REST, stop: () => { clearTimeout(timer); motion = null; }, state: () => ({ motion: motion && motion.m.id, level, chatOpen, away, headroom, current }), play };
+  window.petStage = { setCharacter, draw, sample, mix, canPlay, MOTIONS, REST, stop: () => { clearTimeout(timer); motion = null; }, state: () => ({ motion: motion && motion.m.id, level, chatOpen, away, busy, waiting, gaze, headroom, current }), play };
 })();

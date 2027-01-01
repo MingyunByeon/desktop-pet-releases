@@ -118,15 +118,15 @@ app.whenReady().then(async () => {
   check('그림 창은 초점을 받지 않음', !stage.isFocusable());
   check('켜면 손을 흔듦', (await petState()).motion === 'wave', await petState());
   await run(pet, 'claudePet.petContextMenu()'); await wait(100);
-  const labels = item(lastMenu, '움직임').submenu.items.map((i) => i.label).filter(Boolean);
+  const labels = item(lastMenu, '꾸미기', '움직임').submenu.items.map((i) => i.label).filter(Boolean);
   check('움직임 메뉴', ['활발하게', '보통', '조용히', '낮잠 자기', '고민하기', '백덤블링', '질문하기', '수염 쓰다듬기'].every((l) => labels.includes(l)) && !labels.includes('별 가리키기'), labels);
-  item(lastMenu, '움직임', '백덤블링').click(); await wait(700);
+  item(lastMenu, '꾸미기', '움직임', '백덤블링').click(); await wait(700);
   let ps = await petState();
   check('백덤블링을 시키면 뛰어서 돎', ps.motion === 'backflip' && ps.current.y < -20 && ps.current.r < -60, ps);
   await toggle(); await wait(150);
   check('도는 중에 눌러도 창이 바로 열림', pop.isVisible() && ['press', null].includes((await petState()).motion));
   await toggle(); await wait(700);
-  item(lastMenu, '움직임', '낮잠 자기').click(); await wait(3600);
+  item(lastMenu, '꾸미기', '움직임', '낮잠 자기').click(); await wait(3600);
   ps = await petState();
   check('낮잠', ps.motion === 'nap' && ps.current.r < -60 && ps.current.zz > 0.9, ps);
   if (process.env.SHOTS) fs.writeFileSync('/tmp/nap.png', (await stage.webContents.capturePage()).toPNG());
@@ -138,16 +138,29 @@ app.whenReady().then(async () => {
   check('끌면 매달려 흔들리고 그림이 따라옴', ps.motion === 'held' && Math.abs(ps.current.r) > 3 && sameSpot(), ps);
   await run(pet, 'claudePet.petDrop()'); await wait(80);
   check('놓으면 내려앉음', (await petState()).motion === 'land');
-  await run(pet, 'claudePet.petContextMenu()'); await wait(50); item(lastMenu, '캐릭터', '칸트').click(); await wait(200);
+  await run(pet, 'claudePet.petContextMenu()'); await wait(50); item(lastMenu, '꾸미기', '캐릭터', '칸트').click(); await wait(200);
   await run(pet, 'claudePet.petContextMenu()'); await wait(50);
-  check('칸트로 바꾸면 산책이 메뉴에 나옴', readConfig().character === 'kant' && !!item(lastMenu, '움직임', '시간 맞춰 산책하기') && !item(lastMenu, '움직임', '질문하기'));
-  item(lastMenu, '캐릭터', '민트').click(); await wait(200);
+  check('칸트로 바꾸면 산책이 메뉴에 나옴', readConfig().character === 'kant' && !!item(lastMenu, '꾸미기', '움직임', '시간 맞춰 산책하기') && !item(lastMenu, '꾸미기', '움직임', '질문하기'));
+  item(lastMenu, '꾸미기', '캐릭터', '민트').click(); await wait(200);
   check('민트도 그대로 고를 수 있음', readConfig().character === 'mint' && (await run(stage, `document.querySelectorAll('#char .hand').length`)) === 0);
-  await run(pet, 'claudePet.petContextMenu()'); await wait(50); item(lastMenu, '움직임', '조용히').click(); item(lastMenu, '캐릭터', '소크라테스').click(); await wait(200);
+  await run(pet, 'claudePet.petContextMenu()'); await wait(50); item(lastMenu, '꾸미기', '움직임', '조용히').click(); item(lastMenu, '꾸미기', '캐릭터', '소크라테스').click(); await wait(200);
   check('조용히로 바꾸면 저장되고 전달됨', readConfig().level === 'calm' && (await petState()).level === 'calm' && readConfig().character === 'socrates');
   const picks = await run(stage, `Object.keys(petStage.MOTIONS).filter((i) => petStage.canPlay(i)).length`);
-  check('소크라테스 동작 수', picks === 12, picks);
+  check('소크라테스 동작 수', picks === 14, picks);
   await wait(2500);
+
+  // 일하는 동안의 상호작용
+  const rub = async () => { for (const x of [40, 60, 80, 60, 40, 20, 40, 60, 80, 60, 40]) { pet.webContents.sendInputEvent({ type: 'mouseMove', x, y: 60, globalX: 500 + x, globalY: 460 }); await wait(25); } };
+  await rub(); await wait(120);
+  check('문지르면 쓰다듬기', (await petState()).motion === 'stroke', await petState());
+  await wait(2200);
+  for (const x of [20, 30, 40, 50, 60, 70, 80]) { pet.webContents.sendInputEvent({ type: 'mouseMove', x, y: 60, globalX: 500 + x, globalY: 460 }); await wait(20); }
+  await wait(150); check('그냥 지나가면 쓰다듬기가 아님', (await petState()).motion !== 'stroke');
+  await wait(1500);
+  await run(stage, `petStage.stop()`);
+  stage.webContents.send('pet:event', { type: 'look', x: -1, y: -1 }); await wait(500);
+  ps = await petState(); check('눈이 마우스를 따라감', ps.current.lx < -2 && ps.current.ly < -1.5, ps.current);
+  stage.webContents.send('pet:event', { type: 'look', x: 0, y: 0 }); await wait(300);
 
   // 처음 열기
   check('켜 두면 누르기 전에 미리 불러 둠', loads[0] === 'https://claude.ai/new', loads);
@@ -168,6 +181,35 @@ app.whenReady().then(async () => {
   await click('btnMore'); await wait(50); item(lastMenu, '새 대화').click(); await wait(400);
   check('새 대화', view().webContents.getURL() === 'https://claude.ai/new');
 
+  // 클로드가 답하는 동안
+  stage.webContents.send('pet:event', { type: 'claude', state: 'busy' }); await wait(900);
+  check('답하는 동안 생각함', (await petState()).motion === 'wait' && (await petState()).waiting, await petState());
+  stage.webContents.send('pet:event', { type: 'claude', state: 'done' }); await wait(250);
+  check('다 되면 알려 줌', (await petState()).motion === 'idea', await petState());
+  await wait(2700);
+  { // 답이 오가는 것을 알아채는지는 진짜 통신으로 본다
+    const { watchAnswers } = require('../src/lib/answers.js');
+    const server = require('http').createServer((req, res) => {
+      if (req.url === '/') return res.end('<p>');
+      res.writeHead(200, { 'content-type': req.url === '/plain' ? 'application/json' : 'text/event-stream; charset=utf-8' });
+      res.write('data: 1\n\n'); setTimeout(() => res.end('data: 2\n\n'), req.url === '/short' ? 50 : 1500);
+    });
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const said = [];
+    const ses = session.fromPartition('answers-test');
+    watchAnswers(ses, (state) => said.push(state), [`http://127.0.0.1/*`]);
+    const win = new BrowserWindow({ show: false, webPreferences: { session: ses } });
+    await win.loadURL(base + '/');
+    const post = (path, method = 'POST') => run(win, `fetch('${path}', { method: '${method}' }).then((r) => r.text()).then(() => 1)`);
+    await post('/long'); await wait(100); check('긴 답: 시작과 끝을 앎', said.join() === 'busy,done', said);
+    said.length = 0; await post('/short'); await wait(100); check('금세 끝난 답에는 알리지 않음', said.join() === 'busy,idle', said);
+    said.length = 0; await Promise.all([post('/plain'), post('/long', 'GET')]); await wait(100); check('다른 통신에는 반응하지 않음', !said.length, said);
+    said.length = 0; run(win, `{ const c = new AbortController(); fetch('/long', { method: 'POST', signal: c.signal }).then((r) => r.text()).catch(() => 0); setTimeout(() => c.abort(), 600); } 1`); await wait(900);
+    check('답을 멈추면 조용히 돌아옴', said.join() === 'busy,idle', said);
+    win.destroy(); server.close();
+  }
+
   // 대화 유지
   await view().webContents.loadURL(CHAT);
   await view().webContents.executeJavaScript(`document.querySelector('[data-testid=chat-input]').textContent='쓰던 글'`);
@@ -179,26 +221,26 @@ app.whenReady().then(async () => {
 
   // 디자인
   await click('btnMore'); await wait(200);
-  check('⋯ 메뉴', !!item(lastMenu, '채팅창 디자인', '메신저'));
+  check('⋯ 메뉴', !!item(lastMenu, '꾸미기', '채팅창 디자인', '메신저'));
   const bubble = '.cds-message-bubble';
   check('기본 디자인 적용', (await style(bubble, 'backgroundColor')) === 'rgb(232, 243, 255)', await style(bubble, 'backgroundColor'));
   const inner = '[data-testid="user-message"]';
   check('예전 말풍선에도 적용', (await style('[data-user-message-bubble]', 'backgroundColor')) === 'rgb(232, 243, 255)');
   check('말풍선이 한 겹', (await style(inner, 'backgroundColor')) === 'rgba(0, 0, 0, 0)' && (await style(inner, 'borderTopLeftRadius')) === '0px' && (await style(bubble, 'paddingLeft')) === '16px');
-  item(lastMenu, '채팅창 디자인', '메신저').click(); await wait(300);
+  item(lastMenu, '꾸미기', '채팅창 디자인', '메신저').click(); await wait(300);
   check('메신저로 바꾸기', (await style(bubble, 'backgroundColor')) === 'rgb(207, 227, 251)' && readConfig().theme === 'talk');
   view().webContents.reload(); await wait(700);
   check('새로 고쳐도 디자인 유지', (await style(bubble, 'backgroundColor')) === 'rgb(207, 227, 251)');
-  await click('btnMore'); await wait(100); item(lastMenu, '채팅창 디자인', '민트').click(); await click('btnMore'); await wait(300);
-  item(lastMenu, '채팅창 디자인', '클로드 원래 화면').click(); await wait(300);
+  await click('btnMore'); await wait(100); item(lastMenu, '꾸미기', '채팅창 디자인', '민트').click(); await click('btnMore'); await wait(300);
+  item(lastMenu, '꾸미기', '채팅창 디자인', '클로드 원래 화면').click(); await wait(300);
   check('원래 화면으로 되돌리기', (await style(bubble, 'backgroundColor')) === 'rgb(240, 238, 230)', await style(bubble, 'backgroundColor'));
   await view().webContents.executeJavaScript(`document.documentElement.dataset.mode='dark'`);
-  await click('btnMore'); await wait(100); item(lastMenu, '채팅창 디자인', '하양').click(); await wait(300);
+  await click('btnMore'); await wait(100); item(lastMenu, '꾸미기', '채팅창 디자인', '하양').click(); await wait(300);
   check('어두운 화면에는 덧입히지 않음', (await style(bubble, 'backgroundColor')) === 'rgb(240, 238, 230)');
   await view().webContents.executeJavaScript(`document.documentElement.dataset.mode='light'`);
 
   // 글꼴
-  await click('btnMore'); await wait(100); item(lastMenu, '글꼴').click(); await wait(900);
+  await click('btnMore'); await wait(100); item(lastMenu, '꾸미기', '글꼴').click(); await wait(900);
   const rows = `[...document.querySelectorAll('.font-item')]`;
   check('설치된 글꼴 목록', (await run(pop, `${rows}.length`)) > 20 && !view(), await run(pop, `${rows}.length`));
   const names = await run(pop, `${rows}.map(r=>r.firstChild.textContent)`);
@@ -321,7 +363,7 @@ app.whenReady().then(async () => {
   check('연결 끊기', !(await hidden('connect')) && !(await hidden('home')) && !fs.readFileSync(path.join(dir, 'socrates.bin')).toString('latin1').includes('soc.example')); await click('btnMore'); await wait(50);
   check('끊은 뒤에는 메뉴에서 사라짐', !item(lastMenu, '소크 연결 끊기').visible);
   await press(); await wait(200);
-  await run(pet, 'claudePet.petContextMenu()'); item(lastMenu, '움직임', '낮잠 자기').click(); await wait(3200); await press(); await wait(400);
+  await run(pet, 'claudePet.petContextMenu()'); item(lastMenu, '꾸미기', '움직임', '낮잠 자기').click(); await wait(3200); await press(); await wait(400);
   check('자는 중에 눌러도 깨면서 펼쳐짐', fan.isVisible() && (await petState()).motion !== 'nap'); await press(); await wait(300);
 
   // 듀엣
@@ -349,7 +391,7 @@ app.whenReady().then(async () => {
   check('로그인을 마치면 듀엣으로', duetView.webContents.getURL() === DUET, duetView.webContents.getURL());
   await duetView.webContents.loadURL(CHAT); await wait(300); check('듀엣에서 연 다른 화면은 그대로 보임', duetView.webContents.getURL() === CHAT);
   await click('tabDuet'); await wait(400); check('듀엣을 다시 누르면 듀엣으로', duetView.webContents.getURL() === DUET);
-  await click('btnMore'); await wait(50); item(lastMenu, '글꼴').click(); await wait(200); await click('tabProject'); await wait(200);
+  await click('btnMore'); await wait(50); item(lastMenu, '꾸미기', '글꼴').click(); await wait(200); await click('tabProject'); await wait(200);
   check('글꼴 화면에서 바로 프로젝트로', view() === projectView && (await hidden('fontPanel'))); await click('tabDuet'); await wait(200);
   online = false; duetView.webContents.reload(); await wait(500); check('듀엣이 안 열리면 알림', !(await hidden('toast'))); online = true;
   await click('tabProject'); await click('tabDuet'); await wait(500); check('다시 고르면 새로 불러옴', duetView.webContents.getURL() === DUET && (await hidden('toast')));
@@ -358,7 +400,7 @@ app.whenReady().then(async () => {
   // Esc 는 언제나 대화 화면으로
   const esc = async () => { pop.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); pop.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await wait(250); };
   const home = async () => pop.isVisible() && view() === projectView && (await hidden('fontPanel')) && projectView.webContents.isFocused();
-  const viaMenu = async (l) => { await click('btnMore'); await wait(50); item(lastMenu, l).click(); await wait(300); };
+  const viaMenu = async (l) => { await click('btnMore'); await wait(50); item(lastMenu, '꾸미기', l).click(); await wait(300); };
   await viaMenu('글꼴'); check('글꼴 화면을 열면 글쇠를 받음', pop.webContents.isFocused() && !view());
   await esc(); check('글꼴 화면에서 Esc 로 대화 화면', await home());
   await viaMenu('글꼴'); await run(pop, `document.getElementById('fontSearch').focus();document.getElementById('fontSearch').value='나눔'`); await esc();
@@ -416,9 +458,9 @@ app.whenReady().then(async () => {
       if (v) fs.writeFileSync(path.join(process.env.SHOTS, n + '-view.png'), (await v.webContents.capturePage()).toPNG());
     };
     for (const [id, label] of Object.entries(names)) {
-      await click('btnMore'); await wait(100); item(lastMenu, '채팅창 디자인', label).click(); await save(id);
+      await click('btnMore'); await wait(100); item(lastMenu, '꾸미기', '채팅창 디자인', label).click(); await save(id);
     }
-    await click('btnMore'); await wait(100); item(lastMenu, '채팅창 디자인', '하양').click();
+    await click('btnMore'); await wait(100); item(lastMenu, '꾸미기', '채팅창 디자인', '하양').click();
     await run(pop, `claudePet.setFont({font:'Nanum Pen Script',scale:130})`); await save('pen');
     await run(pop, `claudePet.setFont({font:'',scale:100})`);
   }

@@ -39,6 +39,7 @@ const { projectIdFromUrl } = require('./lib/projects');
 const { createSocrates } = require('./lib/socrates');
 const { createUpdater } = require('./lib/updater');
 const { fanLayout, SIZE: FAN_SIZE } = require('./lib/fan');
+const { watchAnswers } = require('./lib/answers');
 const { MOTIONS } = require('./lib/motions');
 const { FONT_SCALES, cleanFont, fontCss, DEFAULT_THEME, isTheme, themeCss, themePage, themeMenu } = require('./lib/themes');
 
@@ -66,6 +67,11 @@ const STAGE = { left: 30, top: 66, width: 200, height: 210 }; // 펫 상자 둘�
 const QUIET_MS = 30 * 60 * 1000; // 대화창이 이만큼 닫혀 있고 자리도 비었을 때만 스스로 다시 켠다
 const FRESH_MS = 90 * 1000; // 막 켠 것으로 보는 시간
 const AWAY_SECONDS = 300; // PC 를 이만큼 쓰지 않으면 펫이 잠든다
+const WORK_TICK = 15 * 1000;
+const BREAK_SECONDS = 180; // 이만큼 쉬면 일한 시간을 처음부터 센다
+const BUSY_MS = 3 * 60 * 1000; // 이만큼 이어서 일하면 펫도 읽고 적는다
+const REST_MS = 50 * 60 * 1000; // 이만큼 이어서 일할 때마다 기지개나 차로 쉬자고 한다
+const GAZE_RANGE = 420; // 마우스가 이 안에 있으면 눈으로 따라간다
 const CHARACTERS = [
   { id: 'socrates', label: '소크라테스', only: ['ask', 'beard'] },
   { id: 'kant', label: '칸트', only: ['star', 'walk'] },
@@ -392,12 +398,41 @@ function tellPet(message) {
   if (stageWindow && !stageWindow.isDestroyed() && !stageWindow.webContents.isDestroyed()) stageWindow.webContents.send('pet:event', message);
 }
 
+/** 쉬지 않고 일한 시간을 어림한다. 얼마나 오래 입력이 없었는지만 보고, 무엇을 하는지는 보지 않는다. */
+let workedMs = 0;
+function watchWork(idle) {
+  const before = workedMs;
+  workedMs = idle >= BREAK_SECONDS ? 0 : workedMs + WORK_TICK;
+  if ((before >= BUSY_MS) !== (workedMs >= BUSY_MS)) sendPetSettings();
+  if (Math.floor(before / REST_MS) < Math.floor(workedMs / REST_MS)) tellPet({ type: 'react', id: Math.floor(workedMs / REST_MS) % 2 ? 'stretch' : 'tea' });
+}
+
+/** 마우스가 가까이 있으면 펫이 눈으로 따라간다 */
+let gazeKey = '';
+function watchCursor() {
+  setInterval(() => {
+    if (petAway || !petWindow || petWindow.isDestroyed()) return;
+    const at = screen.getCursorScreenPoint();
+    const [px, py] = petWindow.getPosition();
+    const dx = at.x - px - PET_SIZE / 2;
+    const dy = at.y - py - 60;
+    const far = Math.hypot(dx, dy);
+    const near = far < GAZE_RANGE;
+    const x = near ? Math.round((dx / Math.max(far, 90)) * 10) / 10 : 0;
+    const y = near ? Math.round((dy / Math.max(far, 90)) * 10) / 10 : 0;
+    const key = `${x},${y}`;
+    if (key === gazeKey) return;
+    gazeKey = key;
+    tellPet({ type: 'look', x, y });
+  }, 160);
+}
+
 let petAway = false;
 function sendPetSettings() {
   if (!petWindow || petWindow.isDestroyed()) return;
   const [x, y] = petWindow.getPosition();
   const area = screen.getDisplayMatching({ x, y, width: PET_SIZE, height: PET_SIZE }).bounds;
-  tellPet({ type: 'settings', level: config.level, chatOpen: fanOpen || isPopupVisible(), away: petAway, headroom: y - area.y });
+  tellPet({ type: 'settings', level: config.level, chatOpen: fanOpen || isPopupVisible(), away: petAway, busy: workedMs >= BUSY_MS, headroom: y - area.y });
 }
 
 function setAway(value) {
@@ -407,7 +442,11 @@ function setAway(value) {
 }
 
 function watchAway() {
-  setInterval(() => setAway(powerMonitor.getSystemIdleTime() >= AWAY_SECONDS), 15000);
+  setInterval(() => {
+    const idle = powerMonitor.getSystemIdleTime();
+    setAway(idle >= AWAY_SECONDS);
+    watchWork(idle);
+  }, WORK_TICK);
   powerMonitor.on('lock-screen', () => setAway(true));
   powerMonitor.on('unlock-screen', () => setAway(false));
 }
@@ -654,6 +693,7 @@ function configureClaude() {
     console.warn('[session] User-Agent 설정 실패:', err.message);
   }
   configureClaudeSession(claudeSession);
+  watchAnswers(claudeSession, (state) => tellPet({ type: 'claude', state }));
 }
 
 function createClaudeView(chat) {
@@ -1056,7 +1096,10 @@ function focusPanel() {
 /** 글꼴·일정·시트 화면을 연다. ''이면 대화 화면으로 돌아간다 */
 function showPanel(name) {
   panel = name;
-  if (PANELS.includes(name)) socrates.refresh();
+  if (PANELS.includes(name)) {
+    socrates.refresh();
+    tellPet({ type: 'react', id: name === 'sheets' ? 'browse' : 'glance' });
+  }
   if (!isPopupVisible()) return showPopup();
   if (!panel) ensureViewLoaded();
   syncViewAttachment();
@@ -1249,28 +1292,33 @@ function buildMenuTemplate() {
     { label: '소크 연결 끊기', sublabel: socrates.account() || undefined, visible: socrates.account() !== null, click: () => socrates.disconnect() },
     { type: 'separator' },
     {
-      label: '채팅창 디자인',
-      submenu: themeMenu.map((t) => ({ label: t.label, type: 'radio', checked: config.theme === t.id, click: () => setTheme(t.id) })),
-    },
-    {
-      label: '글꼴',
-      click: () => {
-        showPanel('fonts');
-      },
-    },
-    {
-      label: '캐릭터',
+      label: '꾸미기',
       submenu: [
-        ...CHARACTERS.map((c) => ({ label: c.label, type: 'radio', checked: !getCharacterFilePath() && config.character === c.id, click: () => setCharacter(c.id) })),
-        { label: '내 그림…', type: 'radio', checked: !!getCharacterFilePath(), click: () => pickCharacter() },
-      ],
-    },
-    {
-      label: '움직임',
-      submenu: [
-        ...LEVELS.map((l) => ({ label: l.label, type: 'radio', checked: config.level === l.id, click: () => setLevel(l.id) })),
-        { type: 'separator' },
-        ...petMotions().map((m) => ({ label: m.label, click: () => tellPet({ type: 'play', id: m.id }) })),
+        {
+          label: '채팅창 디자인',
+          submenu: themeMenu.map((t) => ({ label: t.label, type: 'radio', checked: config.theme === t.id, click: () => setTheme(t.id) })),
+        },
+        {
+          label: '글꼴',
+          click: () => {
+            showPanel('fonts');
+          },
+        },
+        {
+          label: '캐릭터',
+          submenu: [
+            ...CHARACTERS.map((c) => ({ label: c.label, type: 'radio', checked: !getCharacterFilePath() && config.character === c.id, click: () => setCharacter(c.id) })),
+            { label: '내 그림…', type: 'radio', checked: !!getCharacterFilePath(), click: () => pickCharacter() },
+          ],
+        },
+        {
+          label: '움직임',
+          submenu: [
+            ...LEVELS.map((l) => ({ label: l.label, type: 'radio', checked: config.level === l.id, click: () => setLevel(l.id) })),
+            { type: 'separator' },
+            ...petMotions().map((m) => ({ label: m.label, click: () => tellPet({ type: 'play', id: m.id }) })),
+          ],
+        },
       ],
     },
     { label: '항상 위', type: 'checkbox', checked: !!config.alwaysOnTop, click: (item) => setAlwaysOnTop(item.checked) },
@@ -1528,6 +1576,7 @@ function registerIpc() {
     else openFan();
     fanAtPress = false;
   });
+  ipcMain.on('pet:stroke', () => tellPet({ type: 'stroke' }));
   ipcMain.on('pet:hover', () => tellPet({ type: 'hover' }));
   ipcMain.on('pet:drop', () => {
     dragAt = null;
@@ -1593,6 +1642,7 @@ function init() {
   createTray();
   registerShortcuts();
   watchAway();
+  watchCursor();
   startUpdater();
 
   // 모니터를 빼거나 해상도를 바꿔 펫이 화면 밖에 남으면 제자리로 데려온다

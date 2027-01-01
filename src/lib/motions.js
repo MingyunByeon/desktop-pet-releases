@@ -9,13 +9,13 @@
  *  lx ly      : 눈동자 방향                 lid 눈 뜬 정도, joy 눈웃음, wide 놀란 눈, by 눈썹, mo 입
  *  Lx Ly Lex Ley Lf La / Rx … : 왼손·오른손의 손, 팔꿈치, 편 손가락(0~1)과 방향
  *  fl fr      : 발 들기                     wk : 걷기 세기
- *  sign th bulb bang zz sweat dust note book watch pillow : 곁들이는 그림 (0~1)
+ *  sign th bulb bang zz sweat dust note book watch pillow heart cup pen : 곁들이는 그림 (0~1)
  */
 (function (root) {
   const REST = {
     x: 0, y: 0, r: 0, sx: 1, sy: 1, tr: 0, hx: 0, hy: 0, hr: 0, lx: 0, ly: 0, lid: 1, joy: 0, wide: 0, by: 0, mo: 0,
     Lx: 41, Ly: 113, Lex: 39, Ley: 103, Lf: 0, La: 0, Rx: 99, Ry: 113, Rex: 101, Rey: 103, Rf: 0, Ra: 0,
-    fl: 0, fr: 0, wk: 0, sign: 0, th: 0, bulb: 0, bang: 0, zz: 0, sweat: 0, dust: 0, note: 0, book: 0, watch: 0, pillow: 0,
+    fl: 0, fr: 0, wk: 0, sign: 0, th: 0, bulb: 0, bang: 0, zz: 0, sweat: 0, dust: 0, note: 0, book: 0, watch: 0, pillow: 0, heart: 0, cup: 0, pen: 0,
   };
 
   // 자주 쓰는 손 자세
@@ -27,6 +27,8 @@
   const POINT = { Rx: 113, Ry: 80, Rex: 113, Rey: 102, Rf: 1, Ra: 5 };
   const HOLD = { Lx: 53, Ly: 110, Lex: 38, Ley: 114, Rx: 87, Ry: 110, Rex: 102, Rey: 114 };
   const CHEST = { Lx: 62, Ly: 104, Lex: 34, Ley: 112 };
+  const CUP = { Rx: 90, Ry: 104, Rex: 104, Rey: 114 };
+  const SIP = { Rx: 87, Ry: 84, Rex: 108, Rey: 108 };
   const LIE = { x: 2, y: 8, r: -75 };
 
   /** d: 길이(ms), fps, k: [시각, 자세, 움직임 느낌] 목록. 적지 않은 값은 기본 자세로 돌아온다. */
@@ -99,7 +101,23 @@
       [1800, { wk: 1, x: 0 }], [3100, { x: -24, lx: -2.5 }, 'lin'], [3300, { lx: 2.5 }], [5800, { x: 24, lx: 2.5 }, 'lin'], [6000, { lx: -2.5 }], [7300, { x: 0, lx: -2.5, wk: 1, ...DOWN }, 'lin'], [7450, { wk: 0, lx: 0, watch: 0 }],
       [7800, { Lx: 34, Ly: 96, Lex: 34, Ley: 110, watch: 1, lx: -3, ly: 2.6, hr: -5 }], [8300, { joy: 0 }], [8500, { joy: 1 }], [9000, { Lx: 34, Ly: 96, Lex: 34, Ley: 110, watch: 1, joy: 1, hr: -5 }], [9400, {}]] },
 
+    tea: { label: '차 마시기', d: 7600, quiet: true, hands: true, k: [
+      [450, { ...CUP, cup: 1, ly: 2 }], [1300, { ...CUP, ly: 2 }], [1800, { ...SIP, lid: 0, ly: 0 }], [2900, { ...SIP, lid: 0, hr: -5 }], [3400, { ...CUP, lid: 1, joy: 1, hr: 4 }], [4700, { ...CUP, joy: 1, hr: -3 }],
+      [5100, { ...SIP, joy: 0, lid: 0, hr: -5 }], [5900, { ...SIP, lid: 0 }], [6400, { ...CUP, lid: 1, joy: 1, hr: 0 }], [7100, { ...CUP, cup: 1, joy: 1 }], [7350, { cup: 0 }], [7600, {}]] },
+
+    write: { label: '받아 적기', d: 9000, quiet: true, hands: true, k: [
+      [500, { ...HOLD, book: 1, hr: 5, hy: 2, ly: 3 }], [700, { pen: 1, Rx: 74, Ry: 101, Rex: 100, Rey: 112, lx: -1 }],
+      ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => [1000 + i * 230, { Rx: 75 + (i % 6) * 2.6, Ry: i % 2 ? 98 : 102, lx: -1 + (i % 6) * 0.5 }]),
+      [3900, { Rx: 96, Ry: 92, Rex: 106, Rey: 110, hr: -6, hy: 0, lx: 2.2, ly: -2.4, by: -1 }], [5000, { Rx: 96, Ry: 92, Rex: 106, Rey: 110, hr: -6, hy: 0, lx: 2.2, ly: -2.4, by: -1 }],
+      ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => [5400 + i * 230, { Rx: 75 + (i % 6) * 2.6, Ry: i % 2 ? 98 : 102, Rex: 100, Rey: 112, hr: 5, hy: 2, lx: -1 + (i % 6) * 0.5, ly: 3, by: 0 }]),
+      [8200, { ...HOLD, book: 1, pen: 1, joy: 1, hr: 0, hy: 0, ly: 0 }], [8600, { book: 0, pen: 0 }], [9000, {}]] },
+
     // ---- 사용자에게 보이는 반응 (메뉴에는 없다) ----
+    stroke: { d: 1900, fps: 60, k: [[160, { joy: 1, heart: 1, hr: -6, tr: -2, sy: 0.97 }], [520, { hr: 7, tr: 3, hy: 1 }], [900, { hr: -7, tr: -3 }], [1280, { hr: 6, tr: 2, sy: 0.97 }], [1550, { joy: 1, heart: 1, hr: 0, tr: 0 }], [1900, {}]] },
+    wait: { d: Infinity, k: [[380, { ...CHIN, hr: 6, lx: 2.2, ly: -2.6, by: -1 }], [700, { th: 1 }, 'back']] },
+    idea: { d: 2600, fps: 60, k: [[120, { th: 1, bulb: 0 }], [300, { bulb: 1, wide: 1, by: -4, y: -9, mo: 0.8 }, 'out'], [520, { y: 0, sy: 0.95 }, 'in'], [700, { sy: 1, ...POINT, wide: 0, joy: 1 }], [1900, { th: 1, bulb: 1, joy: 1, ...POINT, mo: 0.3, by: 0 }], [2200, { th: 0 }], [2600, {}]] },
+    glance: { d: 1900, hands: true, k: [[300, { Lx: 34, Ly: 96, Lex: 34, Ley: 110, watch: 1, lx: -3, ly: 2.6, hr: -5 }], [1400, { Lx: 34, Ly: 96, Lex: 34, Ley: 110, watch: 1, lx: -3, ly: 2.6, hr: -5 }], [1900, {}]] },
+    browse: { d: 2100, hands: true, k: [[300, { ...HOLD, book: 1, hr: 4, ly: 3, lx: -2.6 }], [900, { lx: 2.6 }], [1100, { lx: -2.6 }], [1600, { ...HOLD, book: 1, lx: 2.6, ly: 3, hr: 4 }], [2100, {}]] },
     hi: { d: 1100, fps: 60, k: [[130, { sy: 0.93, sx: 1.04, joy: 1 }], [330, { y: -10, sy: 1.03, joy: 1, hr: -5 }, 'out'], [540, { y: 0 }, 'in'], [640, { sy: 0.95, sx: 1.03 }], [800, { sy: 1, joy: 1, hr: -5 }], [1100, {}]] },
     press: { d: 420, fps: 60, k: [[90, { sy: 0.86, sx: 1.08, joy: 1 }, 'out'], [230, { sy: 1.05, sx: 0.97, joy: 1 }], [420, {}]] },
     wake: { d: 1500, fps: 60, k: [[60, { wide: 1, bang: 1, by: -4 }], [240, { y: -16, sy: 1.05, ...TADA, wide: 1, bang: 1 }, 'out'], [440, { y: 0 }, 'in'], [540, { sy: 0.88, sx: 1.07, ...DOWN }], [720, { sy: 1 }], [1000, { wide: 1, bang: 1, by: -4 }], [1250, { bang: 0 }], [1500, {}]] },
