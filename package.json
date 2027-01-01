@@ -1,0 +1,71 @@
+{
+  "name": "claude-pet",
+  "productName": "ClaudePet",
+  "version": "1.4.1",
+  "description": "바탕화면의 펫을 누르면 클로드 프로젝트 대화창이 뜨는 개인용 윈도우 프로그램",
+  "main": "src/main.js",
+  "author": "desktop-pet",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "xvfb-run -a electron --no-sandbox scripts/test.js",
+    "build:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.byunmingyun.claudepet",
+    "productName": "ClaudePet",
+    "copyright": "desktop-pet",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "assets/tray.png",
+        "to": "tray.png"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "클로드 펫",
+      "runAfterFinish": true,
+      "artifactName": "ClaudePet-Setup-${version}.${ext}"
+    },
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
+    "compression": "maximum",
+    "publish": {
+      "provider": "github",
+      "owner": "MingyunByeon",
+      "repo": "desktop-pet-releases"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}

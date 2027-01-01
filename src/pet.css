@@ -1,0 +1,21 @@
+/* 펫의 마우스를 받는 창 (140 x 140). 그림은 stage.html 이 그린다. */
+
+html,
+body {
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+  /* 완전히 투명하면 윈도우가 클릭을 아래 창으로 넘길 수 있어 눈에 안 보일 만큼만 칠한다 */
+  background: rgba(255, 255, 255, 0.008);
+}
+
+.pet {
+  width: 140px;
+  height: 140px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pet:active {
+  cursor: grabbing;
+}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>클로드 펫</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header id="header" class="header">
+    <span class="grow"></span>
+    <button id="btnMore" class="icon-btn" type="button" title="메뉴" aria-label="메뉴">
+      <svg viewBox="0 0 20 20" class="dots"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></svg>
+    </button>
+    <button id="btnHide" class="icon-btn" type="button" title="닫기" aria-label="닫기">
+      <svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+    </button>
+    <div id="progress" class="progress hidden"></div>
+  </header>
+
+  <footer class="footer">
+    <select id="projectSelect" class="project-select" aria-label="프로젝트"></select>
+    <button id="btnSave" class="icon-btn accent hidden" type="button" title="이 프로젝트 저장" aria-label="이 프로젝트 저장">
+      <svg viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></svg>
+    </button>
+  </footer>
+
+  <section id="drawer" class="drawer hidden" aria-label="프로젝트 관리">
+    <div class="drawer-head">
+      <button id="btnDrawerClose" class="icon-btn" type="button" title="뒤로" aria-label="뒤로">
+        <svg viewBox="0 0 20 20"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg>
+      </button>
+      <h1>프로젝트</h1>
+    </div>
+    <ul id="projectList" class="project-list"></ul>
+    <form id="projectForm" class="form" autocomplete="off">
+      <input id="formName" class="input" type="text" maxlength="80" placeholder="이름" aria-label="이름">
+      <input id="formUrl" class="input" type="text" spellcheck="false" placeholder="https://claude.ai/project/…" aria-label="주소">
+      <button id="btnSubmit" class="btn" type="submit">추가</button>
+    </form>
+  </section>
+
+  <section id="fontPanel" class="drawer fonts hidden" aria-label="글꼴">
+    <div class="drawer-head">
+      <button id="btnFontClose" class="icon-btn" type="button" title="뒤로" aria-label="뒤로">
+        <svg viewBox="0 0 20 20"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg>
+      </button>
+      <h1>글꼴</h1>
+      <span class="grow"></span>
+      <button id="btnSmaller" class="icon-btn" type="button" title="작게" aria-label="작게"><svg viewBox="0 0 20 20"><path d="M4.5 10h11"/></svg></button>
+      <span id="fontScale" class="scale">100%</span>
+      <button id="btnBigger" class="icon-btn" type="button" title="크게" aria-label="크게"><svg viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></svg></button>
+    </div>
+    <p id="fontSample" class="sample">모두가 그렇게 해도 괜찮을까?</p>
+    <input id="fontSearch" class="input" type="search" spellcheck="false" placeholder="찾기" aria-label="글꼴 찾기">
+    <ul id="fontList" class="project-list font-list"></ul>
+  </section>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
