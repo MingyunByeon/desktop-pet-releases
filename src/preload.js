@@ -21,6 +21,7 @@ const api = {
 
   // ---- 일정 · 시트 (''이면 대화 화면으로) ----
   showPanel: (name) => ipcRenderer.invoke('panel:show', name),
+  escape: () => ipcRenderer.send('escape'),
   addTodo: (text, day) => ipcRenderer.invoke('todo:add', text, day),
   connectSocrates: (home) => ipcRenderer.invoke('socrates:connect', home),
   openSheet: (id) => ipcRenderer.send('sheet:open', id),
@@ -62,6 +63,12 @@ const api = {
     const listener = (_event, message) => callback(String(message));
     ipcRenderer.on('app:error', listener);
     return () => ipcRenderer.removeListener('app:error', listener);
+  },
+  onNote: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, message) => callback(String(message));
+    ipcRenderer.on('app:note', listener);
+    return () => ipcRenderer.removeListener('app:note', listener);
   },
   onPetEvent: (callback) => {
     if (typeof callback !== 'function') return () => {};

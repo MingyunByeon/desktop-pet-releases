@@ -217,10 +217,11 @@ app.whenReady().then(async () => {
     const base = `http://127.0.0.1:${server.address().port}`;
     const said = [];
     const ses = session.fromPartition('answers-test');
-    watchAnswers(ses, (state) => said.push(state), [`http://127.0.0.1/*`]);
+    let from = 0; const answering = watchAnswers(ses, (state) => said.push(state), [`http://127.0.0.1/*`], (page) => { from = page; });
     const win = new BrowserWindow({ show: false, webPreferences: { session: ses } });
     await win.loadURL(base + '/');
     const post = (path, method = 'POST') => run(win, `fetch('${path}', { method: '${method}' }).then((r) => r.text()).then(() => 1)`);
+    const going = post('/long'); await wait(500); check('어느 화면에서 답하는 중인지 앎', from === win.webContents.id && answering.busy(win.webContents.id) && !answering.busy(win.webContents.id + 1)); await going; check('답이 끝나면 아님', !answering.busy(win.webContents.id)); said.length = 0;
     await post('/long'); await wait(100); check('긴 답: 시작과 끝을 앎', said.join() === 'busy,done', said);
     said.length = 0; await post('/short'); await wait(100); check('금세 끝난 답에는 알리지 않음', said.join() === 'busy,idle', said);
     said.length = 0; await Promise.all([post('/plain'), post('/long', 'GET')]); await wait(100); check('다른 통신에는 반응하지 않음', !said.length, said);
@@ -455,17 +456,40 @@ check('일정 창은 조금 더 길게', near(pop.getBounds().height, 512), pop.
   await click('tabProject'); await click('tabDuet'); await wait(500); check('다시 고르면 새로 불러옴', duetView.webContents.getURL() === DUET && (await hidden('toast')));
   await click('tabProject'); await wait(200);
 
-  // Esc 는 언제나 대화 화면으로
-  const esc = async () => { pop.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); pop.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await wait(250); };
-  const home = async () => pop.isVisible() && view() === projectView && (await hidden('fontPanel')) && projectView.webContents.isFocused();
+  // Esc: 어디서든 클로드 첫 화면으로, 첫 화면이면 창을 닫음
+  const NEW = 'https://claude.ai/new';
+  const key = (w, code, type = 'keyDown') => w.webContents.sendInputEvent({ type, keyCode: code });
+  const esc = async (w = pop) => { w.webContents.focus(); key(w, 'Escape'); key(w, 'Escape', 'keyUp'); await wait(400); };
+  const write = async (w, t) => { await w.webContents.executeJavaScript(`document.querySelector('[data-testid=chat-input]').focus()`); w.webContents.focus(); for (const c of t) { key(w, c); key(w, c, 'char'); key(w, c, 'keyUp'); } await wait(100); };
+  let here = ''; projectView.webContents.on('did-navigate', (_e, url) => { here = url; });
+  const now = () => here;
+  const talk = async () => { await click('tabProject'); await projectView.webContents.loadURL(CHAT); await wait(200); };
+  const atHome = async () => pop.isVisible() && view() === projectView && now() === NEW && (await hidden('fontPanel')) && (await hidden('listPanel')) && projectView.webContents.isFocused();
+  const openPop = async () => { await wait(100); if (!pop.isVisible()) await toggle(); await wait(300); };
   const viaMenu = async (l) => { await menu(); await wait(50); item(lastMenu, '꾸미기', l).click(); await wait(300); };
-  await viaMenu('글꼴'); check('글꼴 화면을 열면 글쇠를 받음', pop.webContents.isFocused() && !view());
-  await esc(); check('글꼴 화면에서 Esc 로 대화 화면', await home());
-  await viaMenu('글꼴'); await run(pop, `document.getElementById('fontSearch').focus();document.getElementById('fontSearch').value='나눔'`); await esc();
-  check('글꼴을 찾던 중에도 한 번에 대화 화면', await home());
-  await click('tabDuet'); await viaMenu('글꼴'); await esc(); check('듀엣에서 열었으면 듀엣으로', view() === duetView && (await hidden('fontPanel')));
-  await click('tabProject'); await wait(150); pop.webContents.focus(); await esc();
-  check('대화 화면에서는 창이 닫히지 않고 쓰던 글 유지', (await home()) && (await typed(projectView)) === '프로젝트 쓰던 글');
+  await talk(); await esc(projectView); check('지난 대화에서 Esc 로 첫 화면', await atHome(), now());
+  await esc(projectView); check('첫 화면에서 Esc 로 창이 닫힘', !pop.isVisible());
+  await openPop(); check('다시 열면 첫 화면 그대로', await atHome()); await projectView.webContents.loadURL('https://claude.ai/settings/profile'); await wait(150); await esc(projectView); check('설정 화면에서도 첫 화면', await atHome(), now());
+  await talk(); await viaMenu('글꼴'); check('글꼴 화면을 열면 글쇠를 받음', pop.webContents.isFocused() && !view());
+  await run(pop, `document.getElementById('fontSearch').focus();document.getElementById('fontSearch').value='나눔'`); await esc(); check('글꼴을 찾던 중에도 한 번에 첫 화면', await atHome(), now());
+  await talk(); await run(pop, `claudePet.showPanel('schedule')`); await wait(300); await esc(); check('일정에서도 한 번에 첫 화면', await atHome(), now());
+  await click('tabDuet'); await wait(200); await esc(duetView); check('듀엣에서도 첫 화면, 듀엣은 그대로 둠', (await atHome()) && duetView.webContents.getURL() === DUET, now());
+  await talk(); pop.webContents.focus(); await esc(); check('위쪽 줄에 초점이 있어도 같음', await atHome());
+  const js = (c) => projectView.webContents.executeJavaScript(c);
+  await talk(); await js(`window.menu = true; addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { menu = false; e.preventDefault(); } }); 1`);
+  await esc(projectView); check('클로드의 메뉴가 열려 있으면 메뉴만 닫힘', now() === CHAT && pop.isVisible() && !(await js('menu')) && (await hidden('toast')));
+  await esc(projectView); check('메뉴가 닫힌 뒤에는 첫 화면', await atHome());
+  await talk(); await write(projectView, 'ab'); await esc(projectView);
+  check('쓰던 글이 있으면 먼저 알림', now() === CHAT && (await toast()).includes('쓰던 글') && (await js(`document.querySelector('[data-testid=chat-input]').textContent`)).includes('ab'), await toast());
+  await esc(projectView); check('한 번 더 누르면 첫 화면', await atHome(), now());
+  await talk(); await write(projectView, 'ab'); await run(pop, `claudePet.showPanel('sheets')`); await wait(300); await esc();
+  check('목록에서 눌러도 쓰던 글을 먼저 보임', view() === projectView && now() === CHAT && (await toast()).includes('쓰던 글')); await wait(3700); await esc(projectView);
+  check('시간이 지나면 다시 물음', now() === CHAT && (await toast()).includes('쓰던 글')); await esc(projectView); await wait(100);
+  await write(projectView, 'cd'); await esc(projectView); check('첫 화면에서는 쓰던 글이 있어도 창만 닫힘', !pop.isVisible()); await openPop();
+  check('닫았다 열어도 쓰던 글 유지', (await atHome()) && (await js(`document.querySelector('[data-testid=chat-input]').textContent`)).includes('cd'));
+  await talk(); await js(`onbeforeunload = (e) => { e.preventDefault(); return ''; }; 1`); await wait(3600); await projectView.webContents.executeJavaScript('1', true); await esc(projectView); await wait(200);
+  check('클로드가 남은 것이 있다고 하면 먼저 알림', now() === CHAT && pop.isVisible() && (await toast()).includes('쓰던 글'), [now(), await toast()]);
+  await esc(projectView); await wait(200); check('그래도 한 번 더 누르면 첫 화면', await atHome(), now());
 
   // 일정 알림
   {

@@ -18,8 +18,9 @@
   let fontsShown = false;
   let toastTimer = null;
 
-  function showError(message) {
+  function showToast(message, note = false) {
     toast.textContent = message;
+    toast.classList.toggle('calm', note);
     toast.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.add('hidden'), 3500);
@@ -177,7 +178,7 @@
     toast.classList.add('hidden');
     line.readOnly = true;
     const done = await api.addTodo(line.value, day).finally(() => { line.readOnly = false; });
-    if (done.error) return showError(done.error);
+    if (done.error) return showToast(done.error);
     line.value = '';
     day = done.date || day;
     renderList();
@@ -188,7 +189,7 @@
     toast.classList.add('hidden');
     $('btnConnect').disabled = true;
     const error = await api.connectSocrates($('home').value).finally(() => { $('btnConnect').disabled = false; });
-    if (error) showError(error);
+    if (error) showToast(error);
   });
 
   // ---- 글꼴 ----
@@ -264,14 +265,15 @@
   for (const [chat, tab] of Object.entries(tabs)) tab.addEventListener('click', async () => apply(await api.showChat(chat)));
   $('header').addEventListener('contextmenu', (event) => { event.preventDefault(); api.openMenu(); });
   $('btnHide').addEventListener('click', () => api.hidePopup());
-  // Esc 는 어디서든 대화 화면으로. 이미 대화 화면이면 글 쓰는 곳으로 초점만 돌아간다.
-  window.addEventListener('keydown', async (event) => {
+  // Esc 는 어디서든 클로드 첫 화면으로, 첫 화면이면 창을 닫는다 (main.js pressEscape)
+  window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
-    apply(await api.showPanel(''));
+    api.escape();
   });
 
   api.onStateChanged(apply);
-  api.onError(showError);
+  api.onError((message) => showToast(message));
+  api.onNote((message) => showToast(message, true));
   api.getState().then(apply);
 })();

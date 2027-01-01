@@ -716,6 +716,12 @@ function createPopupWindow() {
     },
   });
 
+  // 보이지 않는 메뉴. 전자의 기본 단축키에 Esc 를 더한다. 단축키는 화면이 그 글쇠를 쓰지 않았을 때만 오므로,
+  // 클로드의 메뉴나 창을 닫는 Esc 는 클로드가 쓰고 여기까지 오지 않는다. 클로드 화면 안은 들여다보지 않는다.
+  popupWindow.setMenu(Menu.buildFromTemplate([
+    { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    { label: '펫', submenu: [{ label: '첫 화면', accelerator: 'Escape', click: () => pressEscape() }] },
+  ]));
   if (typeof popupWindow.setMenuBarVisibility === 'function') popupWindow.setMenuBarVisibility(false);
 
   hardenLocalWindow(popupWindow);
@@ -811,7 +817,10 @@ function configureClaude() {
     console.warn('[session] User-Agent 설정 실패:', err.message);
   }
   configureClaudeSession(claudeSession);
-  watchAnswers(claudeSession, (state) => tellPet({ type: 'claude', state }));
+  answers = watchAnswers(claudeSession, (state) => tellPet({ type: 'claude', state }), undefined, (page) => {
+    const pane = Object.values(panes).find((p) => paneAlive(p) && p.view.webContents.id === page);
+    if (pane) pane.draft = false; // 쓰던 글을 보냈다
+  });
 }
 
 function createClaudeView(chat) {
@@ -827,7 +836,7 @@ function createClaudeView(chat) {
     },
   });
   view.setBackgroundColor(themePage(config.theme));
-  const pane = { view, attached: false, failed: false, loading: false, cssKey: null, login: false };
+  const pane = { view, attached: false, failed: false, loading: false, cssKey: null, login: false, draft: false, path: '', goingHome: false };
   panes[chat] = pane;
 
   const wc = view.webContents;
@@ -849,14 +858,35 @@ function createClaudeView(chat) {
     pane.cssKey = null; // 새 문서가 열리면 앞서 넣은 CSS 는 사라져 있다
     applyTheme();
   });
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'Escape') {
+      composing = input.isComposing;
+      if (composing || !answers.busy(wc.id)) return;
+      event.preventDefault(); // 답하는 중의 Esc 는 클로드가 답을 멈추는 데 쓰므로 넘기지 않는다
+      pressEscape();
+    } else if (typesText(input)) pane.draft = true;
+  });
+  wc.on('will-prevent-unload', (event) => {
+    if (!pane.goingHome) return;
+    if (pane.leave) return event.preventDefault(); // 두 번째 누름이면 그대로 간다
+    pane.goingHome = false;
+    askFirst(DRAFT_NOTE);
+  });
   wc.on('did-start-loading', () => setLoading(pane, true));
-  wc.on('did-stop-loading', () => setLoading(pane, false));
+  wc.on('did-stop-loading', () => { pane.goingHome = false; setLoading(pane, false); });
+  const moved = (url) => { // 다른 화면으로 갔으면 쓰던 글은 그 화면의 것이다
+    if (claudePath(url) !== pane.path) pane.draft = false;
+    pane.path = claudePath(url);
+  };
   wc.on('did-navigate', (_event, url) => {
     pane.failed = false;
+    moved(url);
     if (chat === 'duet') backToDuet(pane, url);
     scheduleViewStateBroadcast();
   });
   wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame) moved(url);
     if (chat === 'duet' && isMainFrame) backToDuet(pane, url);
     scheduleViewStateBroadcast();
   });
@@ -869,7 +899,7 @@ function createClaudeView(chat) {
       if (pane === activePane()) sendError('클로드 화면을 열지 못했습니다. 인터넷 연결을 확인해 주세요.');
     }
   });
-  wc.on('context-menu', (_event, params) => showViewContextMenu(wc, params));
+  wc.on('context-menu', (_event, params) => showViewContextMenu(wc, params, () => { pane.draft = true; }));
   wc.on('render-process-gone', (_event, details) => {
     console.warn('[view] 렌더러가 종료되었습니다:', details && details.reason);
     pane.failed = true; // 다시 열 때 새로 불러온다
@@ -889,7 +919,8 @@ function claudePath(url) {
   return parsed && parsed.hostname === 'claude.ai' ? parsed.pathname : '';
 }
 const isDuetUrl = (url) => /^\/messages(\/|$)/.test(claudePath(url));
-const isLoginUrl = (url) => /^\/(login|magic-link|verify|sso|oauth|onboarding)/.test(claudePath(url));
+const isLogin = (path) => /^\/(login|magic-link|verify|sso|oauth|onboarding)/.test(path);
+const isLoginUrl = (url) => isLogin(claudePath(url));
 
 /** 듀엣 화면에서 로그인하면 보통 대화로 넘어가므로, 로그인이 끝난 때 한 번 듀엣으로 데려온다 */
 function backToDuet(pane, url) {
@@ -902,6 +933,54 @@ function backToDuet(pane, url) {
 
 function sendError(message) {
   if (popupWindow && !popupWindow.isDestroyed()) popupWindow.webContents.send('app:error', message);
+}
+const sendNote = (message) => { if (popupWindow && !popupWindow.isDestroyed()) popupWindow.webContents.send('app:note', message); };
+
+// ---------------------------------------------------------------------------
+// Esc: 어디서든 클로드 첫 화면으로, 첫 화면이면 창을 닫는다
+// ---------------------------------------------------------------------------
+
+const ASK_MS = 3500; // 알림이 떠 있는 동안 한 번 더 누르면 간다 (popup.js 의 알림 시간과 같다)
+const DRAFT_NOTE = '쓰던 글이 있습니다. Esc를 한 번 더 누르면 첫 화면으로 갑니다.';
+const BUSY_NOTE = '답하는 중입니다. Esc를 한 번 더 누르면 첫 화면으로 갑니다.';
+let answers = { busy: () => false };
+let composing = false; // 한글을 조합하는 중의 Esc 였나
+let askedAt = 0;
+
+/** 글이 들어가는 글쇠인지. 무엇을 눌렀는지는 남기지 않는다 */
+function typesText({ key, control, meta, alt, shift }) {
+  if (control || meta) return key.toLowerCase() === 'v';
+  return !alt && (key.length === 1 || key === 'Process' || (shift && key === 'Insert'));
+}
+
+const isHome = (path) => path === '/' || path === '/new';
+
+function askFirst(message) {
+  askedAt = Date.now();
+  sendNote(message);
+}
+
+function pressEscape() {
+  if (!isPopupVisible()) return;
+  if (composing) { composing = false; return; }
+  const pane = panes.project;
+  const alive = paneAlive(pane) && !pane.failed;
+  // 주소는 실제로 옮겨 간 것만 본다(path). getURL 은 가려다 만 주소를 돌려주기도 한다
+  const home = !alive || pane.goingHome || isHome(pane.path);
+  const login = paneAlive(activePane()) && isLogin(activePane().path);
+  // 첫 화면과 로그인 화면에서는 창만 숨긴다. 쓰던 글과 나오던 답은 그대로 남는다
+  if (!panel && (login || (config.lastChat === 'project' && home))) return hidePopup();
+  const again = Date.now() - askedAt < ASK_MS;
+  askedAt = 0;
+  if (home || isLogin(pane.path)) return showChat('project');
+  const why = again ? '' : answers.busy(pane.view.webContents.id) ? BUSY_NOTE : pane.draft ? DRAFT_NOTE : '';
+  if (!why) {
+    pane.goingHome = true;
+    pane.leave = again;
+    return openClaudePage(CLAUDE_NEW_URL);
+  }
+  showChat('project'); // 무엇이 남아 있는지 보이게 그 화면을 연다
+  askFirst(why);
 }
 
 /** 고른 디자인의 CSS 를 claude.ai 화면에만 넣는다. 로그인 창과 다른 사이트에는 넣지 않는다. */
@@ -1597,7 +1676,7 @@ function quitApp() {
 // 내장 뷰 우클릭 메뉴 (복사/붙여넣기 등)
 // ---------------------------------------------------------------------------
 
-function showViewContextMenu(wc, params) {
+function showViewContextMenu(wc, params, onPaste) {
   if (!popupWindow || popupWindow.isDestroyed()) return;
   const template = [];
 
@@ -1619,7 +1698,7 @@ function showViewContextMenu(wc, params) {
       { type: 'separator' },
       { label: '잘라내기', role: 'cut', enabled: flags.canCut !== false },
       { label: '복사', role: 'copy', enabled: flags.canCopy !== false },
-      { label: '붙여넣기', role: 'paste', enabled: flags.canPaste !== false },
+      { label: '붙여넣기', enabled: flags.canPaste !== false, click: () => { onPaste(); wc.paste(); } },
       { label: '모두 선택', role: 'selectAll', enabled: flags.canSelectAll !== false }
     );
   } else if (params.selectionText && params.selectionText.trim()) {
@@ -1681,6 +1760,7 @@ function registerIpc() {
     if (name === '' || PANELS.includes(name)) showPanel(name);
     return buildState();
   });
+  ipcMain.on('escape', () => { composing = false; pressEscape(); });
   ipcMain.handle('socrates:connect', (_event, home) => socrates.connect(home));
   ipcMain.handle('todo:add', (_event, text, day) => socrates.add(String(text), String(day)));
   ipcMain.on('sheet:open', (_event, id) => openSheet(id));
