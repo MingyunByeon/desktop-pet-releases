@@ -865,6 +865,9 @@ function createClaudeView(chat) {
       if (composing || !answers.busy(wc.id)) return;
       event.preventDefault(); // 답하는 중의 Esc 는 클로드가 답을 멈추는 데 쓰므로 넘기지 않는다
       pressEscape();
+    } else if (input.key === 'Enter' && !input.shift && !input.isComposing) {
+      // 글을 쓰고 Enter 를 누르면 물은 것으로 본다. 답이 오가는 것을 알아채지 못해도 받아 적는 모습은 보인다
+      if (pane.draft && !isLogin(pane.path)) tellPet({ type: 'claude', state: 'asked' });
     } else if (typesText(input)) pane.draft = true;
   });
   wc.on('will-prevent-unload', (event) => {

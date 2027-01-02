@@ -10,12 +10,13 @@
  *  Lx Ly Lex Ley Lf La / Rx … : 왼손·오른손의 손, 팔꿈치, 편 손가락(0~1)과 방향
  *  fl fr      : 발 들기                     wk : 걷기 세기
  *  sign th bulb bang zz sweat dust note book watch pillow heart cup pen : 곁들이는 그림 (0~1)
+ *  ink        : 책 오른쪽에 글이 적힌 만큼 (0~1)
  */
 (function (root) {
   const REST = {
     x: 0, y: 0, r: 0, sx: 1, sy: 1, tr: 0, hx: 0, hy: 0, hr: 0, lx: 0, ly: 0, lid: 1, joy: 0, wide: 0, by: 0, mo: 0,
     Lx: 41, Ly: 113, Lex: 39, Ley: 103, Lf: 0, La: 0, Rx: 99, Ry: 113, Rex: 101, Rey: 103, Rf: 0, Ra: 0,
-    fl: 0, fr: 0, wk: 0, sign: 0, th: 0, bulb: 0, bang: 0, zz: 0, sweat: 0, dust: 0, note: 0, book: 0, watch: 0, pillow: 0, heart: 0, cup: 0, pen: 0,
+    fl: 0, fr: 0, wk: 0, sign: 0, th: 0, bulb: 0, bang: 0, zz: 0, sweat: 0, dust: 0, note: 0, book: 0, watch: 0, pillow: 0, heart: 0, cup: 0, pen: 0, ink: 1,
   };
 
   // 자주 쓰는 손 자세
@@ -30,6 +31,9 @@
   const CUP = { Rx: 90, Ry: 104, Rex: 104, Rey: 114 };
   const SIP = { Rx: 87, Ry: 84, Rex: 108, Rey: 108 };
   const LIE = { x: 2, y: 8, r: -75 };
+  const HEAD = { Rx: 103, Ry: 42, Rex: 121, Rey: 82 };
+  /** 오른쪽 면에 세 줄을 적는다. 펜 끝이 줄을 따라가고, 그만큼 글이 나타난다 */
+  const LINES = [0, 1, 2].flatMap((row) => Array.from({ length: 7 }, (_, i) => [650 + row * 800 + i * 95, { Rx: 80 + i * 2, Ry: 94 + row * 5 + (i % 2 ? -1.6 : 1.2), hr: 6 + (i % 2), lx: 0.4 + i * 0.25, ink: (row + i / 6) / 3 }, 'lin']));
 
   /** d: 길이(ms), fps, k: [시각, 자세, 움직임 느낌] 목록. 적지 않은 값은 기본 자세로 돌아온다. */
   const MOTIONS = {
@@ -114,6 +118,20 @@
 
     // ---- 사용자에게 보이는 반응 (메뉴에는 없다) ----
     stroke: { d: 1900, fps: 60, k: [[160, { joy: 1, heart: 1, hr: -6, tr: -2, sy: 0.97 }], [520, { hr: 7, tr: 3, hy: 1 }], [900, { hr: -7, tr: -3 }], [1280, { hr: 6, tr: 2, sy: 0.97 }], [1550, { joy: 1, heart: 1, hr: 0, tr: 0 }], [1900, {}]] },
+    // 클로드에 물으면 질문을 받아 적고(jot), 답이 올 때까지 여러 모습으로 고민한다(wait, muse, stroll, puzzle)
+    jot: { d: 4200, hands: true, k: [
+      [300, { ...HOLD, book: 1, ink: 0, hr: 6, hy: 2, ly: 3 }], [500, { pen: 1, Rx: 80, Ry: 94, Rex: 102, Rey: 112, lx: 0.4 }], ...LINES,
+      [3150, { Rx: 99, Ry: 90, Rex: 108, Rey: 110, hr: -6, hy: 0, lx: 2.2, ly: -2.6, by: -2 }], [3900, { ...HOLD, Rx: 99, Ry: 90, Rex: 108, Rey: 110, book: 1, pen: 1, ink: 1, hr: -6, hy: 0, lx: 2.2, ly: -2.6, by: -2 }], [4200, {}]] },
+    muse: { d: 4700, hands: true, k: [
+      [420, { Rx: 84, Ry: 82, Rex: 108, Rey: 110, hr: 6, lid: 0, by: -1, th: 1 }], [900, { Rx: 73, Ry: 99 }], [1100, { Rx: 86, Ry: 84 }], [1700, { Rx: 72, Ry: 100 }], [1900, { Rx: 86, Ry: 84, hr: 6 }], [2500, { Rx: 72, Ry: 100, hr: -5 }],
+      [2700, { lid: 0 }], [2900, { lid: 1, lx: -2.4, ly: -2.6, Rx: 86, Ry: 84 }], [3500, { Rx: 72, Ry: 100 }], [3700, { Rx: 86, Ry: 84 }], [4300, { Rx: 72, Ry: 100, Rex: 108, Rey: 110, lid: 1, lx: -2.4, ly: -2.6, hr: -5, by: -1, th: 1 }], [4700, {}]] },
+    stroll: { d: 6400, hands: true, k: [
+      [400, { ...CHIN, ...CHEST, th: 1, by: -1, ly: 1.6, wk: 0, x: 0 }], [600, { wk: 0.8, lx: -2.4 }], [1900, { x: -15 }, 'lin'], [2100, { lx: 2.4 }], [4500, { x: 15 }, 'lin'], [4700, { lx: -2.4 }],
+      [5900, { ...CHIN, ...CHEST, x: 0, wk: 0.8, lx: -2.4, ly: 1.6, by: -1, th: 1 }, 'lin'], [6100, { wk: 0 }], [6400, {}]] },
+    puzzle: { d: 4600, hands: true, k: [
+      [400, { ...HEAD, hr: -8, lx: -2, ly: -2.4, by: -2, th: 1 }], ...Array.from({ length: 9 }, (_, i) => [800 + i * 170, { Rx: i % 2 ? 99 : 106, Ry: i % 2 ? 40 : 44 }]),
+      [2500, { ...HEAD, hr: -8, lid: 1 }], [2700, { lid: 0, hr: 6 }], [3100, { lid: 1, lx: 2.4 }], ...Array.from({ length: 5 }, (_, i) => [3200 + i * 170, { Rx: i % 2 ? 99 : 106, Ry: i % 2 ? 40 : 44 }]),
+      [4200, { ...HEAD, hr: 6, lx: 2.4, ly: -2.4, by: -2, th: 1 }], [4600, {}]] },
     wait: { d: Infinity, k: [[380, { ...CHIN, hr: 6, lx: 2.2, ly: -2.6, by: -1 }], [700, { th: 1 }, 'back']] },
     idea: { d: 2600, fps: 60, k: [[120, { th: 1, bulb: 0 }], [300, { bulb: 1, wide: 1, by: -4, y: -9, mo: 0.8 }, 'out'], [520, { y: 0, sy: 0.95 }, 'in'], [700, { sy: 1, ...POINT, wide: 0, joy: 1 }], [1900, { th: 1, bulb: 1, joy: 1, ...POINT, mo: 0.3, by: 0 }], [2200, { th: 0 }], [2600, {}]] },
     glance: { d: 1900, hands: true, k: [[300, { Lx: 34, Ly: 96, Lex: 34, Ley: 110, watch: 1, lx: -3, ly: 2.6, hr: -5 }], [1400, { Lx: 34, Ly: 96, Lex: 34, Ley: 110, watch: 1, lx: -3, ly: 2.6, hr: -5 }], [1900, {}]] },

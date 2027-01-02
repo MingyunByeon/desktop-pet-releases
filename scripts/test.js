@@ -200,16 +200,28 @@ app.whenReady().then(async () => {
   await menu(); await wait(50); item(lastMenu, '새 대화').click(); await wait(400);
   check('새 대화', view().webContents.getURL() === 'https://claude.ai/new');
 
-  // 클로드가 답하는 동안
-  stage.webContents.send('pet:event', { type: 'claude', state: 'busy' }); await wait(900);
-  check('답하는 동안 생각함', (await petState()).motion === 'wait' && (await petState()).waiting, await petState());
-  stage.webContents.send('pet:event', { type: 'claude', state: 'done' }); await wait(250);
-  check('다 되면 알려 줌', (await petState()).motion === 'idea', await petState());
-  await wait(2700);
+  // 클로드에 물으면 받아 적고, 답하는 동안 고민하고, 다 되면 전구
+  const hear = (state) => stage.webContents.send('pet:event', { type: 'claude', state });
+  const doing = async () => (await petState()).motion;
+  const skip = () => stage.webContents.executeJavaScript(`{ const real = performance.now; const base = real.call(performance); window.late = (window.late || 0) + 9000; performance.now = () => base + window.late + real.call(performance) - base; } 1`); // 지금 동작이 끝난 때로 건너뜀
+  await wait(300); hear('asked'); await wait(700);
+  check('물으면 책에 받아 적음', (await doing()) === 'jot' && !(await petState()).waiting, await petState());
+  hear('busy'); await wait(300); check('답이 시작돼도 적던 것을 마저 적음', (await doing()) === 'jot' && (await petState()).waiting);
+  const seen = []; for (let i = 0; i < 7; i++) { await skip(); await wait(250); seen.push(await doing()); }
+  check('기다리는 동안 여러 모습으로 고민함', seen.join() === 'wait,muse,jot,puzzle,wait,muse,jot', seen);
+  await skip(); await wait(250); hear('done'); await wait(250);
+  check('다 되면 알려 줌', (await doing()) === 'idea' && !(await petState()).waiting, await petState());
+  await skip(); await wait(250); hear('asked'); hear('busy'); await wait(300); hear('done'); await wait(300);
+  const quick = await doing(); await skip(); await wait(250); check('금세 답해도 적는 모습은 보이고 전구로 이어짐', quick === 'jot' && (await doing()) === 'idea', [quick, await doing()]);
+  await skip(); await wait(250); hear('asked'); await wait(200); await skip(); await wait(250); check('답하는 소식을 못 들어도 고민하다 떠올림', (await doing()) === 'ponder', await doing());
+  hear('busy'); await wait(200); await skip(); await wait(250); hear('idle'); await wait(200); check('답을 멈추면 그만 고민함', (await doing()) === 'hi', await doing());
+  await wait(1300);
   { // 답이 오가는 것을 알아채는지는 진짜 통신으로 본다
     const { watchAnswers } = require('../src/lib/answers.js');
     const server = require('http').createServer((req, res) => {
       if (req.url === '/') return res.end('<p>');
+      if (req.url === '/slow') return setTimeout(() => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: 1\n\n'); }, 1500);
+      if (req.url === '/full') { res.writeHead(429); return res.end('{}'); }
       res.writeHead(200, { 'content-type': req.url === '/plain' ? 'application/json' : 'text/event-stream; charset=utf-8' });
       res.write('data: 1\n\n'); setTimeout(() => res.end('data: 2\n\n'), req.url === '/short' ? 50 : 1500);
     });
@@ -227,6 +239,9 @@ app.whenReady().then(async () => {
     said.length = 0; await Promise.all([post('/plain'), post('/long', 'GET')]); await wait(100); check('다른 통신에는 반응하지 않음', !said.length, said);
     said.length = 0; run(win, `{ const c = new AbortController(); fetch('/long', { method: 'POST', signal: c.signal }).then((r) => r.text()).catch(() => 0); setTimeout(() => c.abort(), 600); } 1`); await wait(900);
     check('답을 멈추면 조용히 돌아옴', said.join() === 'busy,idle', said);
+    const askFor = (path) => run(win, `fetch('${path}', { method: 'POST', headers: { accept: 'text/event-stream' } }).then((r) => r.text()).then(() => 1)`);
+    said.length = 0; from = 0; const slow = askFor('/slow'); await wait(500); check('답이 오기 전, 보낼 때부터 앎', said.join() === 'busy' && !from, said); await slow; await wait(100); check('늦게 온 답도 끝을 앎', said.join() === 'busy,done' && from === win.webContents.id, said);
+    said.length = 0; from = 0; await askFor('/full'); await wait(100); check('보내지 못했으면 조용히 거둠', said.join() === 'busy,idle' && !from, said);
     win.destroy(); server.close();
   }
 
@@ -479,6 +494,8 @@ check('일정 창은 조금 더 길게', near(pop.getBounds().height, 512), pop.
   await talk(); await js(`window.menu = true; addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) { menu = false; e.preventDefault(); } }); 1`);
   await esc(projectView); check('클로드의 메뉴가 열려 있으면 메뉴만 닫힘', now() === CHAT && pop.isVisible() && !(await js('menu')) && (await hidden('toast')));
   await esc(projectView); check('메뉴가 닫힌 뒤에는 첫 화면', await atHome());
+  await talk(); key(projectView, 'Enter'); await wait(250); const before2 = await doing(); await write(projectView, 'ab'); key(projectView, 'Enter', 'keyDown'); await wait(250);
+  check('글을 쓰고 Enter 를 누르면 받아 적음', before2 !== 'jot' && (await doing()) === 'jot', [before2, await doing()]);
   await talk(); await write(projectView, 'ab'); await esc(projectView);
   check('쓰던 글이 있으면 먼저 알림', now() === CHAT && (await toast()).includes('쓰던 글') && (await js(`document.querySelector('[data-testid=chat-input]').textContent`)).includes('ab'), await toast());
   await esc(projectView); check('한 번 더 누르면 첫 화면', await atHome(), now());

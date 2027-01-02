@@ -28,6 +28,7 @@
   const show = (el, v) => set(el, 'opacity', String(n(Math.min(1, Math.max(0, v)))));
   const place = (el, x, y, s, r = 0) => set(el, 'transform', `translate(${n(x)} ${n(y)}) scale(${n(s)}) rotate(${n(r)})`);
   /** 제자리(cx, cy)를 중심으로 커지고 작아진다 */
+  const INK = 13; // 줄의 길이(넉넉히)
   const pop = (el, v, cx, cy, r = 0) => {
     show(el, v * 3);
     const s = Math.max(0.01, v);
@@ -42,7 +43,7 @@
       + `<g class="hand"><path class="f1" d="M0 0 L0 -15" stroke="${line}" stroke-width="9" stroke-linecap="round"/><circle r="${a.hand}" fill="${char.skin}" stroke="${line}" stroke-width="2.4"/><path class="f2" d="M0 0 L0 -15" stroke="${char.skin}" stroke-width="4.8" stroke-linecap="round"/></g></g>`;
   }
 
-  const BOOK = '<g class="book"><path d="M46 103 Q58 99 70 104 Q82 99 94 103 V121 Q82 117 70 122 Q58 117 46 121 Z" fill="#d9776a" stroke="#7a4f46" stroke-width="2.4" stroke-linejoin="round"/><path d="M49.5 101 Q60 97.4 70 102 Q80 97.4 90.5 101 V117 Q80 113.6 70 118 Q60 113.6 49.5 117 Z" fill="#fffaf0" stroke="#7a4f46" stroke-width="1.8"/><path d="M70 102 V118 M54.5 105 q5 -1.6 10 .8 M54.5 110 q5 -1.6 10 .8 M85.5 105 q-5 -1.6 -10 .8 M85.5 110 q-5 -1.6 -10 .8" fill="none" stroke="#c9b9a6" stroke-width="1.6" stroke-linecap="round"/></g>';
+  const BOOK = '<g class="book"><path d="M46 103 Q58 99 70 104 Q82 99 94 103 V121 Q82 117 70 122 Q58 117 46 121 Z" fill="#d9776a" stroke="#7a4f46" stroke-width="2.4" stroke-linejoin="round"/><path d="M49.5 101 Q60 97.4 70 102 Q80 97.4 90.5 101 V117 Q80 113.6 70 118 Q60 113.6 49.5 117 Z" fill="#fffaf0" stroke="#7a4f46" stroke-width="1.8"/><path d="M70 102 V118 M54.5 105 q5 -1.6 10 .8 M54.5 110 q5 -1.6 10 .8" fill="none" stroke="#c9b9a6" stroke-width="1.6" stroke-linecap="round"/><g class="ink" fill="none" stroke="#8a7463" stroke-width="1.7" stroke-linecap="round"><path d="M74.5 104.6 q5.5 -2.4 12 -1.2"/><path d="M74.5 109.2 q5.5 -2.4 12 -1.2"/><path d="M74.5 113.8 q5 -2.2 9 -1.4"/></g></g>';
   const WATCH = '<g class="watch"><path d="M0 0 q14 14 24 6" fill="none" stroke="#d9a53a" stroke-width="2" stroke-linecap="round"/><circle cx="-6" cy="-6" r="9.4" fill="#f2c14e" stroke="#6e5446" stroke-width="2.4"/><circle cx="-6" cy="-6" r="6" fill="#fff"/><path d="M-6 -9.6 V-6 L-3.2 -4.4" fill="none" stroke="#6e5446" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>';
 
   const CUP = '<g class="cup"><path d="M-17 -15 q-3 -4 0 -8 M-9 -15 q3 -4 0 -8" fill="none" stroke="#b4c0cc" stroke-width="2.2" stroke-linecap="round"/><path d="M-24 -10 H-3 V1 q0 9 -10.5 9 q-10.5 0 -10.5 -9 Z" fill="#fffdf8" stroke="#6e5446" stroke-width="2.4" stroke-linejoin="round"/><path d="M-23 -4 H-4" stroke="#9fc3b0" stroke-width="2.6"/></g>';
@@ -65,7 +66,7 @@
     written.clear();
     const q = (sel, from = box) => from.querySelector(sel);
     part = {
-      upper: q('.upper'), head: q('.head'), footL: q('.footL'), footR: q('.footR'), tail: q('.tail'), look: q('.look'), brow: q('.brow'), sign: q('.sign'), book: q('.book'), watch: q('.watch'), cup: q('.cup'), pen: q('.pen'),
+      upper: q('.upper'), head: q('.head'), footL: q('.footL'), footR: q('.footR'), tail: q('.tail'), look: q('.look'), brow: q('.brow'), sign: q('.sign'), book: q('.book'), ink: [...box.querySelectorAll('.ink path')], watch: q('.watch'), cup: q('.cup'), pen: q('.pen'),
       open: q('.eyes-open'), eyes: [...box.querySelectorAll('.eye')], joy: q('.eyes-joy'), shut: q('.eyes-shut'), mouth: q('.mouth-open'), smile: q('.mouth-line'), mouthS: q('.mouth-s'),
       arm: char.arm ? Object.fromEntries(['L', 'R'].map((s) => { const g = q('.arm' + s); return [s, { a1: q('.a1', g), a2: q('.a2', g), cuff: q('.cuff', g), hand: q('.hand', g), f1: q('.f1', g), f2: q('.f2', g) }]; })) : null,
     };
@@ -135,6 +136,11 @@
       drawArm('L', p);
       drawArm('R', p);
       pop(part.book, p.book, 70, 112);
+      part.ink.forEach((line, i) => {
+        const v = Math.min(1, Math.max(0, p.ink * 3 - i));
+        show(line, v > 0.02 ? 1 : 0);
+        set(line, 'stroke-dasharray', `${n(INK * v)} ${INK * 2}`);
+      });
       show(part.watch, p.watch * 3);
       place(part.watch, p.Lx, p.Ly, Math.max(0.01, p.watch));
       show(part.cup, p.cup * 3);
@@ -185,6 +191,9 @@
   let away = false; // 자리를 비움
   let busy = false; // 사용자가 한참 일하는 중이면 함께 읽고 적는다
   let waiting = false; // 클로드가 답하는 중
+  let guess = false; // 물은 것 같은데 답하는 중이라는 소식이 없다
+  let after = ''; // 지금 동작을 마치면 이어서 할 것
+  let turn = 0; // 기다리는 모습의 차례
   const gaze = { x: 0, y: 0, tx: 0, ty: 0, until: 0 }; // 쉬는 동안 눈이 마우스를 따라간다
   let headroom = 999; // 펫 위로 남은 화면 높이
 
@@ -228,6 +237,15 @@
     run();
   }
 
+  /** 답을 기다리는 모습의 차례. 손이 없는 그림은 고개만 갸웃거린다 */
+  function think(now) {
+    const own = char.only.includes('beard') ? ['muse'] : char.only.includes('walk') ? ['stroll'] : [];
+    const turns = char.arm ? ['jot', 'wait', ...own, 'jot', 'puzzle', 'wait', ...own] : ['wait'];
+    play(turns[turn++ % turns.length], now);
+  }
+  const THINKING = ['wait', 'muse', 'stroll', 'puzzle'];
+  const WAIT_MS = 5200;
+
   const asleep = () => !!motion && motion.m.id === 'nap';
 
   /** 지금 시각의 자세. 다 끝나면 다음 동작 시각을 정한다. */
@@ -240,10 +258,14 @@
         const [a, b] = m.sleep;
         t = t < a + 1500 ? t : t < a + 1500 + stretch ? a + 1500 : Math.max(b - 400, 0) + (t - a - 1500 - stretch);
       }
-      if (t >= m.d) {
+      if (t >= m.d || (m.id === 'wait' && char.arm && t >= WAIT_MS)) {
         motion = null;
         schedule(now);
-        if (waiting) play('wait', now); // 다른 반응을 마쳤으면 다시 기다린다
+        const next = after || (!waiting && guess ? 'ponder' : '');
+        after = '';
+        guess = false;
+        if (next) play(next, now);
+        else if (waiting) think(now); // 답이 올 때까지 이어서 기다린다
       } else {
         pose = sample(m.id, t, mirrored);
         const into = (now - start) / 170;
@@ -332,13 +354,19 @@
       gaze.until = performance.now() + 450;
       if (!motion) run();
     },
-    // 클로드가 답하는 동안 생각하고, 다 되면 알려 준다
+    // 물으면 받아 적고, 클로드가 답하는 동안 고민하고, 다 되면 알려 준다
     claude: ({ state }) => {
-      waiting = state === 'busy';
+      const jotting = !!motion && motion.m.id === 'jot';
+      if (state !== 'asked') waiting = state === 'busy';
+      guess = state === 'asked' && !waiting;
       if (still.matches || (motion && motion.m.id === 'held')) return;
-      if (waiting) play('wait');
-      else if (state === 'done') play('idea');
-      else if (motion && motion.m.id === 'wait') play('hi');
+      if (state === 'asked' || waiting) { // 물음을 보낸 때와 답이 시작된 때에 모두 온다. 적던 것은 마저 적는다
+        after = '';
+        if (!jotting) { turn = 0; think(); }
+      } else if (state === 'done') {
+        if (jotting && performance.now() - motion.start < 3200) after = 'idea'; // 금세 답해도 적는 모습은 보인다
+        else play('idea');
+      } else if (motion && THINKING.includes(motion.m.id)) play('hi');
     },
     react: ({ id }) => { if ((char.arm || !MOTIONS[id].hands) && !asleep()) react(id); },
     click: () => { lastTouch = performance.now(); react(asleep() ? 'wake' : 'press'); },
