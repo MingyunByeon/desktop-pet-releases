@@ -1,7 +1,7 @@
 {
   "name": "claude-pet",
   "productName": "ClaudePet",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "바탕화면의 펫에서 클로드와 일정, 시트를 여는 개인용 윈도우 프로그램",
   "main": "src/main.js",
   "author": "desktop-pet",
